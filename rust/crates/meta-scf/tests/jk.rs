@@ -189,6 +189,37 @@ fn distant_molecules_are_screened() {
 }
 
 #[test]
+fn every_density_block_is_screened_for() {
+    // J and K of one density block at a time, so that no other block can make up for a forgotten
+    // one, add up to those of the whole density.
+    let basis = BasisSet::load("6-31G*", &water(), None).unwrap();
+    let full = random_symmetric(basis.len(), 10);
+    let shells = basis.shells();
+    let end = |i: usize| shells.get(i + 1).map_or(basis.len(), |s| s.offset);
+    let zero = || Mat::<f64>::zeros(basis.len(), basis.len());
+    let (mut j_sum, mut k_sum) = (zero(), zero());
+    for a in 0..shells.len() {
+        for b in 0..=a {
+            let (rows, columns) = (shells[a].offset..end(a), shells[b].offset..end(b));
+            let inside = |i, j| rows.contains(&i) && columns.contains(&j);
+            let block = Mat::from_fn(basis.len(), basis.len(), |i, j| {
+                if inside(i, j) || inside(j, i) {
+                    full[(i, j)]
+                } else {
+                    0.0
+                }
+            });
+            let (j, k) = build(&basis, &block);
+            j_sum += j;
+            k_sum += k;
+        }
+    }
+    let (j, k) = build(&basis, &full);
+    assert!(largest_difference(&j_sum, &j) <= 1e-9);
+    assert!(largest_difference(&k_sum, &k) <= 1e-9);
+}
+
+#[test]
 #[should_panic(expected = "must match the basis set")]
 fn density_of_the_wrong_size() {
     let basis = BasisSet::load("6-31G*", &water(), None).unwrap();

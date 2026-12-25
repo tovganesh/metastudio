@@ -8,7 +8,9 @@ use faer::Mat;
 use meta_basis::AngularKind::{self, Cartesian, Spherical};
 use meta_basis::{BasisError, BasisSet};
 use meta_mol::Molecule;
-use meta_scf::{Reference, ScfError, ScfOptions, ScfResult, run_hf, sad_density};
+use meta_scf::{
+    JkBuilder, JkThresholds, Reference, ScfError, ScfOptions, ScfResult, run_hf, sad_density,
+};
 
 fn load(name: &str, m: &Molecule, kind: AngularKind) -> BasisSet {
     BasisSet::load(name, m, Some(kind)).unwrap()
@@ -137,6 +139,38 @@ fn incremental_equals_full() {
             .energy
     };
     assert_abs_diff_eq!(energy(1), energy(10), epsilon = 1e-8);
+}
+
+#[test]
+fn final_energy_is_from_a_full_build() {
+    // With coarse screening, the errors of the increments would show in the energy.
+    let m = water();
+    let basis = load("cc-pVTZ", &m, Spherical);
+    let thresholds = JkThresholds {
+        coulomb: 1e-7,
+        exchange: 1e-7,
+    };
+    let options = ScfOptions {
+        thresholds,
+        energy_tol: 1e-5,
+        gradient_tol: 1e-4,
+        full_rebuild_every: 1000,
+        ..ScfOptions::default()
+    };
+    let result = run_hf(&m, &basis, Reference::Restricted, &options, None).unwrap();
+    let density = &result.spins[0].density;
+    let (j, k) = JkBuilder::new(&basis, thresholds)
+        .build(&[density.as_ref()], true)
+        .remove(0);
+    let core = meta_ints::kinetic(&basis) + meta_ints::nuclear(&basis, &m);
+    let mut energy = m.nuclear_repulsion();
+    for i in 0..basis.len() {
+        for l in 0..basis.len() {
+            let two = 0.5 * j[(i, l)] - 0.25 * k.as_ref().unwrap()[(i, l)];
+            energy += density[(i, l)] * (core[(i, l)] + two);
+        }
+    }
+    assert_abs_diff_eq!(result.energy, energy, epsilon = 1e-11);
 }
 
 #[test]
