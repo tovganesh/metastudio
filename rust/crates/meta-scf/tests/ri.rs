@@ -123,7 +123,7 @@ fn dependent_fitting_functions_do_no_harm() {
     let density = sad_density(&m, &basis).unwrap();
     let fitting = BasisSet::load(FITTING, &m, None).unwrap();
     let mut shells = fitting.shells().to_vec();
-    shells.push(shells[0].clone());
+    shells.extend(shells.clone());
     let doubled = BasisSet::from_shells(shells, fitting.kind());
     let once = RiJ::new(&basis, &fitting).unwrap();
     let twice = RiJ::new(&basis, &doubled).unwrap();

@@ -115,14 +115,18 @@ fn values_are_in_order() {
     let (b, r) = solve(&m, "STO-3G");
     let grid = CubeGrid {
         origin: [-1.0, -0.8, 0.3],
-        step: [0.5, 0.4, 0.2],
-        counts: [3, 4, 5],
+        step: [0.5, 0.4, 0.02],
+        counts: [3, 4, 50],
     };
-    for field in [Field::Density, Field::Potential] {
+    let orbital = Field::Orbital { spin: 0, index: 1 };
+    for field in [orbital, Field::Density, Field::Potential] {
         let all = evaluate_field(&m, &b, &r, field, &grid).unwrap();
-        let single = point([0.0, 0.4, 0.5]);
-        let one = evaluate_field(&m, &b, &r, field, &single).unwrap();
-        assert_abs_diff_eq!(all[2 * 20 + 3 * 5 + 1], one[0], epsilon = 1e-10);
+        // Points of a line are computed in blocks, so look at one of the first and of the last.
+        for (z, height) in [(1, 0.32), (47, 1.24)] {
+            let single = point([0.0, 0.4, height]);
+            let one = evaluate_field(&m, &b, &r, field, &single).unwrap();
+            assert_abs_diff_eq!(all[2 * 200 + 3 * 50 + z], one[0], epsilon = 1e-10);
+        }
     }
 }
 
