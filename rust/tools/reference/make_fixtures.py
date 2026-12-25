@@ -502,7 +502,15 @@ def print_speed():
     """One line for speed.sh; writes no file. TOLERANCE replaces PySCF's screening threshold."""
     tolerance = float(os.environ.get("TOLERANCE", 0))
     method, figures = time_tocopherol(tolerance)
-    row = {"program": "pyscf", "threshold": method.direct_scf_tol, **figures}
+    start = time.perf_counter()
+    gradient = method.nuc_grad_method().kernel()
+    row = {
+        "program": "pyscf",
+        "threshold": method.direct_scf_tol,
+        **figures,
+        "gradient_seconds": round(time.perf_counter() - start, 1),
+        "gradient_norm": round(float((gradient**2).sum() ** 0.5), 8),
+    }
     print(json.dumps(row), flush=True)
 
 

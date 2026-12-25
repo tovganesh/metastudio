@@ -18,7 +18,8 @@ pub enum Reference {
 pub struct ScfOptions {
     /// Converged when the energy changes by less than this, in hartree, and ...
     pub energy_tol: f64,
-    /// ... no element of the orbital gradient is larger than this.
+    /// ... no element of the orbital gradient is larger than this. Screening disturbs the
+    /// gradient, so values below about 1e-7 also need smaller `thresholds`.
     pub gradient_tol: f64,
     pub max_iter: usize,
     /// Fock matrices that DIIS remembers.

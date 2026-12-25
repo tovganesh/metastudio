@@ -17,6 +17,8 @@ use crate::engine::EriEngine;
 pub struct ShellPairs {
     pairs: Vec<ShellPair>,
     primitives: Vec<PrimitivePair>,
+    /// Exponents a and b of each primitive pair.
+    exponents: Vec<[f64; 2]>,
     schwarz: Vec<f64>,
     kind: AngularKind,
 }
@@ -46,12 +48,15 @@ pub(crate) struct PrimitivePair {
     pub pb: [f64; 3],
 }
 
+/// Primitive pairs and their exponents a and b.
+type Primitives = Vec<(PrimitivePair, [f64; 2])>;
+
 impl ShellPairs {
     /// Pairs up the shells. Primitive pairs whose integrals are estimated to stay below
     /// `primitive_cutoff` are left out; 1e-14 keeps integrals correct to about 1e-12.
     pub fn new(basis: &BasisSet, primitive_cutoff: f64) -> Self {
         let shells = basis.shells();
-        let mut found: Vec<(ShellPair, Vec<PrimitivePair>)> = (0..shells.len())
+        let mut found: Vec<(ShellPair, Primitives)> = (0..shells.len())
             .into_par_iter()
             .flat_map_iter(|i| {
                 (0..=i).filter_map(move |j| {
@@ -77,15 +82,19 @@ impl ShellPairs {
         found.sort_by_key(|(pair, _)| (pair.l, pair.count));
 
         let mut pairs = Vec::with_capacity(found.len());
-        let mut primitives = Vec::new();
+        let (mut primitives, mut exponents) = (Vec::new(), Vec::new());
         for (mut pair, list) in found {
             pair.first = primitives.len();
-            primitives.extend(list);
+            for (primitive, exponent) in list {
+                primitives.push(primitive);
+                exponents.push(exponent);
+            }
             pairs.push(pair);
         }
         let mut all = Self {
             pairs,
             primitives,
+            exponents,
             schwarz: Vec::new(),
             kind: basis.kind(),
         };
@@ -141,6 +150,44 @@ impl ShellPairs {
         &self.primitives[pair.first..pair.first + pair.count]
     }
 
+    /// The same pairs with one power more or less in their first or second function, as they
+    /// appear in the derivative with respect to its center: with one more, 2α is included.
+    ///
+    /// The function with the higher angular momentum still comes first, so the two may change
+    /// places. Pairs whose function has no power to lose stay as they are; they have no such
+    /// term.
+    pub(crate) fn derived(&self, side: usize, up: bool) -> Self {
+        let mut derived = self.clone();
+        derived.schwarz = Vec::new();
+        for pair in &mut derived.pairs {
+            let mut l = [pair.l.0, pair.l.1];
+            if up {
+                l[side] += 1;
+            } else if l[side] > 0 {
+                l[side] -= 1;
+            }
+            let range = pair.first..pair.first + pair.count;
+            let swap = l[0] < l[1];
+            if swap {
+                l.swap(0, 1);
+                pair.shells = (pair.shells.1, pair.shells.0);
+                pair.ab = pair.ab.map(|x| -x);
+            }
+            pair.l = (l[0], l[1]);
+            let primitives = derived.primitives[range.clone()].iter_mut();
+            for (primitive, exponents) in primitives.zip(&mut derived.exponents[range]) {
+                if up {
+                    primitive.factor *= 2.0 * exponents[side];
+                }
+                if swap {
+                    std::mem::swap(&mut primitive.pa, &mut primitive.pb);
+                    exponents.swap(0, 1);
+                }
+            }
+        }
+        derived
+    }
+
     fn bounds(&self, basis: &BasisSet) -> Vec<f64> {
         let mut batches = Vec::new();
         let mut start = 0;
@@ -168,7 +215,7 @@ impl ShellPairs {
     }
 }
 
-fn primitives(a: &Shell, b: &Shell, cutoff: f64) -> Vec<PrimitivePair> {
+fn primitives(a: &Shell, b: &Shell, cutoff: f64) -> Primitives {
     let distance_squared: f64 = (0..3).map(|k| (a.center[k] - b.center[k]).powi(2)).sum();
     let highest_scale = |l| cart_scale(l).iter().fold(1.0, |m: f64, &s| m.max(s));
     let scale = highest_scale(a.l) * highest_scale(b.l);
@@ -192,14 +239,15 @@ fn primitives(a: &Shell, b: &Shell, cutoff: f64) -> Vec<PrimitivePair> {
                 continue;
             }
             let center = [0, 1, 2].map(|k| (exp_a * a.center[k] + exp_b * b.center[k]) / p);
-            list.push(PrimitivePair {
+            let pair = PrimitivePair {
                 factor,
                 p,
                 center,
                 // From A - B, so that it is exactly zero when the centers are the same.
                 pa: [0, 1, 2].map(|k| exp_b / p * (b.center[k] - a.center[k])),
                 pb: [0, 1, 2].map(|k| exp_a / p * (a.center[k] - b.center[k])),
-            });
+            };
+            list.push((pair, [exp_a, exp_b]));
         }
     }
     list

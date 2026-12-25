@@ -125,39 +125,40 @@ fn assemble<const N: usize>(
 }
 
 /// Two shells, `a` not before `b`, and the products of their primitives.
-struct Pair<'a> {
-    a: &'a Shell,
-    b: &'a Shell,
-    primitives: Vec<Primitive>,
+pub(crate) struct Pair<'a> {
+    pub a: &'a Shell,
+    pub b: &'a Shell,
+    pub primitives: Vec<Primitive>,
 }
 
-struct Primitive {
+pub(crate) struct Primitive {
     /// Contraction coefficients times exp(-ab/(a+b) |A-B|²).
-    factor: f64,
-    a: f64,
-    b: f64,
-    p: f64,
-    center: [f64; 3],
+    pub factor: f64,
+    pub a: f64,
+    pub b: f64,
+    pub p: f64,
+    pub center: [f64; 3],
     /// Center of the product seen from A and from B.
-    pa: [f64; 3],
-    pb: [f64; 3],
+    pub pa: [f64; 3],
+    pub pb: [f64; 3],
 }
 
 /// One-dimensional integrals of one pair of powers.
 #[derive(Clone, Copy, Default)]
-struct Line {
+pub(crate) struct Line {
     /// Overlap.
-    s: f64,
+    pub s: f64,
     /// Kinetic energy.
-    t: f64,
+    pub t: f64,
     /// Overlap with one more power in the first function.
-    raised: f64,
+    pub raised: f64,
 }
 
-const LINE_SIZE: usize = MAX_L as usize + 2;
+/// Derivatives need the kinetic energy for one more power, and that the overlap for two.
+const LINE_SIZE: usize = MAX_L as usize + 3;
 
 /// Every pair of shells that overlap at all.
-fn shell_pairs(basis: &BasisSet) -> Vec<Pair<'_>> {
+pub(crate) fn shell_pairs(basis: &BasisSet) -> Vec<Pair<'_>> {
     let shells = basis.shells();
     let mut pairs = Vec::new();
     for (i, a) in shells.iter().enumerate() {
@@ -350,7 +351,7 @@ impl Pair<'_> {
 
 impl Primitive {
     /// One-dimensional integrals along axis `k` for powers up to `la` and `lb`.
-    fn lines(&self, k: usize, la: usize, lb: usize) -> [[Line; LINE_SIZE]; LINE_SIZE] {
+    pub fn lines(&self, k: usize, la: usize, lb: usize) -> [[Line; LINE_SIZE]; LINE_SIZE] {
         let (a, b, pa, pb) = (self.a, self.b, self.pa[k], self.pb[k]);
         let half = 0.5 / self.p;
         let mut lines = [[Line::default(); LINE_SIZE]; LINE_SIZE];
@@ -418,7 +419,7 @@ struct Step {
 }
 
 /// Powers of x, y and z for each l, in the order xx, xy, xz, yy, yz, zz.
-static POWERS: LazyLock<Vec<Vec<[usize; 3]>>> =
+pub(crate) static POWERS: LazyLock<Vec<Vec<[usize; 3]>>> =
     LazyLock::new(|| (0..=MAX_PAIR_L).map(cartesian_powers).collect());
 
 static STEPS: LazyLock<Vec<Vec<Step>>> = LazyLock::new(|| {

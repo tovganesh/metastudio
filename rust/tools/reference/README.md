@@ -23,7 +23,7 @@ Windows path.
 | `functionals` | `functionals.json` | Functional values at 60 densities |
 | `lebedev` | `lebedev.json` | Angular rules with 14, 50, 302 and 590 points |
 | `timing` | `timing.json` | α-tocopherol RHF/6-31G(d) |
-| `speed` | none | The same without the gradient; used by `speed.sh` |
+| `speed` | none | The same, printed instead of written; used by `speed.sh` |
 
 `speed.sh` times this program and PySCF in turns in the same container. See
 [BENCHMARKS.md](../../BENCHMARKS.md).

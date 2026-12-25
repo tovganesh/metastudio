@@ -507,11 +507,11 @@ pub fn hf_gradient(m: &Molecule, b: &BasisSet, r: &ScfResult) -> Result<Vec<[f64
 **Decisions**
 - A Gaussian's derivative is 2α times the l+1 function minus l times the l−1 function. The 2α factor goes in before contraction.
 - Compute three centres; the fourth follows from translation. Reuse the Task 7 generator for s to d functions, which needs one index at f. Use Rys when a function has l = 3, which needs g. If the basis has l = 4, `hf_gradient` returns `Unsupported` stating that gradients support basis functions to f. This affects transition metals in cc-pVTZ.
-- Cutoff 1e-10 on the density-weighted bound.
+- Cutoff 1e-12 on the density-weighted bound (first planned as 1e-10, which gave errors of 2e-6 on α-tocopherol).
 
 The Java gradient reuses the x term for y and z. The tests below therefore use molecules in general orientation, with every component checked.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn one_electron_terms_match_finite_difference()  // each of the three separately, against oracle integrals, 1e-7
@@ -526,10 +526,10 @@ The Java gradient reuses the x term for y and z. The tests below therefore use m
 
 For finite differences, converge the SCF to 1e-11 in energy and 1e-9 in orbital gradient.
 
-- [ ] **Step 2:** Run `cargo test -p meta-ints --test deriv` and `cargo test -p meta-scf --test hf_gradient --release`. Expected: FAIL.
-- [ ] **Step 3:** Implement the one-electron terms. Commit: `add one-electron gradients`.
-- [ ] **Step 4:** Implement `eri_gradient` and `hf_gradient`. Expected: pass. Commit: `add Hartree-Fock gradients`.
-- [ ] **Step 5:** Record the gradient time for α-tocopherol beside PySCF's in `BENCHMARKS.md`. Open **PR 4**.
+- [x] **Step 2:** Run `cargo test -p meta-ints --test deriv` and `cargo test -p meta-scf --test hf_gradient --release`. Expected: FAIL.
+- [x] **Step 3:** Implement the one-electron terms. Commit: `add one-electron gradients`.
+- [x] **Step 4:** Implement `eri_gradient` and `hf_gradient`. Expected: pass. Commit: `add Hartree-Fock gradients`.
+- [x] **Step 5:** Record the gradient time for α-tocopherol beside PySCF's in `BENCHMARKS.md`. Open **PR 4**.
 
 ---
 

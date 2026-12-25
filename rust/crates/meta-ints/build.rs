@@ -1,4 +1,4 @@
-//! Writes the kernels for two-electron integrals over s, p and d shells.
+//! Writes the kernels for two-electron integrals over s, p and d shells, with at most one f shell.
 
 mod codegen;
 

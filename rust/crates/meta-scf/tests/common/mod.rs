@@ -65,6 +65,15 @@ pub struct Case {
     pub unrestricted: bool,
     pub energy: f64,
     pub s_squared: f64,
+    /// Hartree per bohr.
+    pub gradient: Vec<[f64; 3]>,
+}
+
+/// A list of points in space.
+fn vectors(value: &serde_json::Value) -> Vec<[f64; 3]> {
+    let list = value.as_array().unwrap().iter();
+    list.map(|p| [0, 1, 2].map(|k| p[k].as_f64().unwrap()))
+        .collect()
 }
 
 /// All of `hf.json`.
@@ -101,6 +110,7 @@ pub fn fixtures() -> Vec<Case> {
                 unrestricted: case["reference"] == "unrestricted",
                 energy: case["energy"].as_f64().unwrap(),
                 s_squared: case["s_squared"].as_f64().unwrap(),
+                gradient: vectors(&case["gradient"]),
             }
         })
         .collect()

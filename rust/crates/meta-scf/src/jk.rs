@@ -7,7 +7,7 @@ use faer::{Mat, MatRef};
 use meta_basis::{AngularKind, BasisSet, MAX_L, n_cart, n_sph};
 use meta_ints::{EriEngine, ShellPairs};
 
-const PRIMITIVE_CUTOFF: f64 = 1e-14;
+pub(crate) const PRIMITIVE_CUTOFF: f64 = 1e-14;
 /// Quartets handed to the integral code at once.
 const BATCH: usize = 128;
 /// The work is cut into about this many tasks for each thread.

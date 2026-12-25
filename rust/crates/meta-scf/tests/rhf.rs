@@ -6,7 +6,7 @@ use approx::assert_abs_diff_eq;
 use common::{WATER, fixtures, largest_difference, molecule, water};
 use faer::Mat;
 use meta_basis::AngularKind::{self, Cartesian, Spherical};
-use meta_basis::{BasisError, BasisSet};
+use meta_basis::{BasisError, BasisSet, Shell};
 use meta_mol::Molecule;
 use meta_scf::{
     JkBuilder, JkThresholds, Reference, ScfError, ScfOptions, ScfResult, run_hf, sad_density,
@@ -380,6 +380,35 @@ fn empty_basis() {
         })
     );
     assert!(expected, "{error:?}");
+}
+
+/// No atom has electrons in g functions, so the starting guess must leave them empty.
+#[test]
+fn g_functions_lower_the_energy() {
+    let m = water();
+    let basis = load("6-31G*", &m, Spherical);
+    let mut shells = basis.shells().to_vec();
+    let exponent = 1.5_f64;
+    // The normalization of x⁴ exp(-αr²), with ∫ x⁸ exp(-2αx²) dx = 105/16 (2α)⁻⁴ (π/2α)^½.
+    let square = 105.0 / 16.0
+        * (2.0 * exponent).powi(-4)
+        * (std::f64::consts::PI / (2.0 * exponent)).powf(1.5);
+    shells.push(Shell {
+        atom: 0,
+        l: 4,
+        center: m.atoms()[0].position,
+        exps: vec![exponent],
+        coefs: vec![square.sqrt().recip()],
+        offset: 0,
+    });
+    let without = rhf(&m, &basis).unwrap().energy;
+    let with = rhf(&m, &BasisSet::from_shells(shells, Spherical))
+        .unwrap()
+        .energy;
+    assert!(
+        with < without - 1e-5 && with > without - 1e-2,
+        "{with} {without}"
+    );
 }
 
 #[test]
