@@ -265,20 +265,20 @@ Method, already checked in scratch against a library incomplete gamma function:
 - **T < 36:** nearest point of a table with spacing 0.1, 8-term Taylor series for the highest order (relative error 1.4e-14), then downward recursion. The table needs orders up to 17 + 7.
 - **T ≥ 36:** F₀ = ½√(π/T), then **upward** recursion F_{m+1} = ((2m+1)F_m − e^{−T})/(2T), keeping the exponential (relative error 1.3e-15 for T in 36–200, m ≤ 17). Do not use the pure asymptotic formula for each order: at m = 16 and T = 36 it is wrong by 1e-4.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn at_zero()             // F_m(0) = 1/(2m+1), epsilon 1e-15
 #[test] fn matches_series()      // relative 1e-13 against a plain summed series e^{-T} Σ (2T)^k/((2m+1)(2m+3)…), T in 0..60, m 0..=17
-#[test] fn continuous_at_switch()// T = 36 ± 1e-12 agree to 1e-13 relative
+#[test] fn continuous_at_switch()// T = 36 and the double just below agree to 1e-13 relative
 #[test] fn huge_argument()       // T = 1e8: finite and positive for m = 0
 #[test] fn lanes_match_scalar()  // proptest, exact to 1e-15 relative
 ```
 
-- [ ] **Step 2:** Run `cargo test -p meta-ints boys`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Build the table once at start-up from the summed series.
-- [ ] **Step 4:** Run again. Expected: pass.
-- [ ] **Step 5:** Commit: `add Boys function`.
+- [x] **Step 2:** Run `cargo test -p meta-ints boys`. Expected: FAIL.
+- [x] **Step 3:** Implement. Build the table once at start-up from the summed series.
+- [x] **Step 4:** Run again. Expected: pass.
+- [x] **Step 5:** Commit: `add Boys function`.
 
 ### Task 5: Independent McMurchie-Davidson integrals
 
