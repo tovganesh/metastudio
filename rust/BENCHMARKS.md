@@ -77,14 +77,15 @@ with 20 threads. Whole calculations with `metastudio energy`, in seconds.
 
 | | Exact Coulomb | Density-fitted |
 |---|---|---|
-| Runs, in order | 167.7, 172.8 | 33.4, 36.6, 37.2 |
-| Iterations | 23 | 15 |
+| Runs, in order | 123.0, 137.4 | 33.4, 36.6, 37.2 |
+| Iterations | 15 | 15 |
 | Energy, hartree | −1282.97211625 | −1282.97364111 |
 
 - Fitting changes the energy by 1.5e-3 hartree, 1.9e-5 for each atom.
-- Part of the gain is fewer iterations. With exact Coulomb the orbitals have converged after 15 as
-  well, but left-out integrals keep moving the energy by a few 1e-8 hartree, which is more than
-  the threshold of 1e-8, until a full rebuild agrees.
+- With exact Coulomb this took 23 iterations, and 167.7 and 172.8 s, until the energy was made
+  insensitive to the integrals left out between full rebuilds. They had kept it moving by a few
+  1e-8 hartree, more than the threshold of 1e-8, after the orbitals had converged.
+- The runs with exact Coulomb were made later than those with fitting, on the same machine.
 
 ## The speed gate again, with the finished engine
 
