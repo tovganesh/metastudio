@@ -162,8 +162,8 @@ fn atomic_density(element: Element, shells: &[Shell]) -> Result<Vec<Radial>, Scf
         blocks.push(Block {
             x: orthonormal(overlap.as_ref(), OVERLAP_CUTOFF)?,
             overlap,
-            // Over the 2l + 1 directions.
-            electrons: electrons[usize::from(l)] / n_sph(l) as f64,
+            // Over the 2l + 1 directions. No atom has electrons with l above 3.
+            electrons: electrons.get(usize::from(l)).unwrap_or(&0.0) / n_sph(l) as f64,
             radial: Radial {
                 l,
                 density: Mat::zeros(members.len(), members.len()),
