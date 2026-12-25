@@ -1,6 +1,6 @@
 """Compute the reference values in rust/fixtures with PySCF. See README.md.
 
-Usage: python make_fixtures.py {hf,dft,grids,functionals,lebedev,timing}...
+Usage: python make_fixtures.py {hf,dft,grids,functionals,lebedev,timing,speed}...
 """
 
 import json
@@ -445,27 +445,42 @@ def make_lebedev():
     write("lebedev.json", {"about": {"columns": "x, y, z, weight; weights sum to 1"}, "rules": rules})
 
 
-def make_timing():
+def time_tocopherol(tolerance=None):
+    """Times Fock builds and a whole SCF; returns the finished calculation and the figures."""
     lines = (BENCHMARKS / "alpha-tocopherol.sdf").read_text().splitlines()
     rows = [line.split() for line in lines[4 : 4 + int(lines[3][:3])]]
     atoms = [(r[3], tuple(float(x) / BOHR for x in r[:3])) for r in rows]
     mol = molecule(("alpha-tocopherol", atoms, 0, 1, "6-31G*", True))
     method = scf.RHF(mol).set(conv_tol=1e-8, direct_scf=True, max_memory=2000)
+    if tolerance:
+        method.direct_scf_tol = tolerance
     method._eri = None
+    start = time.perf_counter()
+    energy = method.kernel()
+    scf_seconds = time.perf_counter() - start
+    assert method.converged
+    print("SCF", round(scf_seconds, 1), "s", file=sys.stderr, flush=True)
+    # With the final density; that of separate atoms would leave out most of the work.
     builds = []
-    density = method.get_init_guess()
+    density = method.make_rdm1()
     for _ in range(3):
         start = time.perf_counter()
         method.get_jk(mol, density)
         builds.append(round(time.perf_counter() - start, 2))
-        print("full build", builds[-1], "s", flush=True)
-    start = time.perf_counter()
-    method.callback = lambda env: print(
-        "cycle", env["cycle"] + 1, f"{env['e_tot']:.8f}", f"{time.perf_counter() - start:.0f} s", flush=True
-    )
-    energy = method.kernel()
-    scf_seconds = time.perf_counter() - start
-    assert method.converged
+        print("full build", builds[-1], "s", file=sys.stderr, flush=True)
+    return method, {
+        "functions": int(mol.nao),
+        "threads": lib.num_threads(),
+        "energy": round(float(energy), 8),
+        "cycles": int(method.cycles),
+        "full_build_seconds": builds,
+        "full_build_median_seconds": statistics.median(builds),
+        "scf_seconds": round(scf_seconds, 1),
+    }
+
+
+def make_timing():
+    method, figures = time_tocopherol()
     start = time.perf_counter()
     method.nuc_grad_method().kernel()
     gradient_seconds = time.perf_counter() - start
@@ -477,16 +492,18 @@ def make_timing():
         },
         "molecule": "alpha-tocopherol.sdf",
         "method": "RHF/6-31G*, Cartesian, integrals recomputed each time",
-        "functions": int(mol.nao),
-        "threads": lib.num_threads(),
-        "energy": round(float(energy), 8),
-        "cycles": int(method.cycles),
-        "full_build_seconds": builds,
-        "full_build_median_seconds": statistics.median(builds),
-        "scf_seconds": round(scf_seconds, 1),
+        **figures,
         "gradient_seconds": round(gradient_seconds, 1),
     }
     write("timing.json", content)
+
+
+def print_speed():
+    """One line for speed.sh; writes no file. TOLERANCE replaces PySCF's screening threshold."""
+    tolerance = float(os.environ.get("TOLERANCE", 0))
+    method, figures = time_tocopherol(tolerance)
+    row = {"program": "pyscf", "threshold": method.direct_scf_tol, **figures}
+    print(json.dumps(row), flush=True)
 
 
 COMMANDS = {
@@ -496,6 +513,7 @@ COMMANDS = {
     "functionals": make_functionals,
     "lebedev": make_lebedev,
     "timing": make_timing,
+    "speed": print_speed,
 }
 
 if __name__ == "__main__":

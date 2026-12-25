@@ -476,10 +476,10 @@ If the H12 ring drops nothing at 1e-7, reduce the spacing until its smallest ove
 
 **The test:** α-tocopherol, RHF/6-31G(d) Cartesian, 565 functions, 8 threads, SCF tolerance 1e-8, integrals recomputed each iteration, geometry `metastudio/benchmarks/molecules/alpha-tocopherol.sdf`.
 
-- [ ] **Step 1:** Write `speed.sh` so both programs run **inside the same Linux container setup** with 8 threads, one after the other. PySCF in Docker against our program on native Windows would not be a fair comparison. Take the median of three runs, and report time per Fock build as well as total time.
-- [ ] **Step 2:** Run it. Expected: energies agree to 1e-6 hartree. Target: our time ≤ 3 × PySCF's; goal ≤ 2 ×. A first PySCF figure is in the appendix.
-- [ ] **Step 3:** If over 3 ×, profile and improve in this order: screening counts, batch filling, the most expensive classes, contraction handling, thread balance. Re-run the integral tests after each change.
-- [ ] **Step 4:** Record machine, versions and results in `BENCHMARKS.md`. Open **PR 3** with the figures. **MTA work does not start until the gate is met or the author accepts another figure.** Gradients and DFT may proceed.
+- [x] **Step 1:** Write `speed.sh` so both programs run **inside the same Linux container setup** with 8 threads, one after the other. PySCF in Docker against our program on native Windows would not be a fair comparison. Take the median of three runs, and report time per Fock build as well as total time.
+- [x] **Step 2:** Run it. Expected: energies agree to 1e-6 hartree. Target: our time ≤ 3 × PySCF's; goal ≤ 2 ×. A first PySCF figure is in the appendix.
+- [x] **Step 3:** If over 3 ×, profile and improve in this order: screening counts, batch filling, the most expensive classes, contraction handling, thread balance. Re-run the integral tests after each change.
+- [x] **Step 4:** Record machine, versions and results in `BENCHMARKS.md`. Open **PR 3** with the figures. **MTA work does not start until the gate is met or the author accepts another figure.** Gradients and DFT may proceed.
 
 ---
 
