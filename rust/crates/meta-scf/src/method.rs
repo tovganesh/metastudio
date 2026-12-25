@@ -4,6 +4,7 @@ use faer::Mat;
 use meta_basis::BasisError;
 use thiserror::Error;
 
+use crate::dft::{Functional, GridSpec};
 use crate::jk::JkThresholds;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,16 @@ pub enum Reference {
     Restricted,
     /// Separate orbitals for the two spins.
     Unrestricted,
+}
+
+/// How the energy of the electrons is computed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Theory {
+    HartreeFock,
+    Dft {
+        functional: Functional,
+        grid: GridSpec,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -96,6 +107,13 @@ pub enum ScfError {
     TooFewFunctions { functions: usize, electrons: usize },
     #[error("the {quantity} is not a finite number; check the geometry and the starting guess")]
     NotFinite { quantity: &'static str },
+    #[error("there is no angular grid of {angular} points; choose one of {available:?}")]
+    UnsupportedGrid {
+        angular: usize,
+        available: &'static [usize],
+    },
+    #[error("there is no functional named '{name}'; {hint}")]
+    UnknownFunctional { name: String, hint: &'static str },
     #[error("{what}")]
     Unsupported { what: String },
     #[error(transparent)]
