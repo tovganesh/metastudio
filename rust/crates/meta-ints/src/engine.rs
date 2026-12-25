@@ -104,11 +104,22 @@ impl<V: Vector> Primitive<V> {
 }
 
 struct Job<'a> {
-    pairs: &'a ShellPairs,
+    bra_pairs: &'a ShellPairs,
+    ket_pairs: &'a ShellPairs,
+    form: Form,
     bra: [u32; LANES],
     ket: [u32; LANES],
     class: Class,
     rys_only: bool,
+}
+
+/// Which functions integrals are over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// Cartesian ones without the factors that normalize them.
+    Plain,
+    /// Those of the basis set.
+    Normalized(AngularKind),
 }
 
 impl EriEngine {
@@ -152,23 +163,41 @@ impl EriEngine {
         quartets: &[(u32, u32)],
         sink: &mut dyn FnMut(usize, &[f64]),
     ) {
+        let form = Form::Normalized(pairs.kind());
+        self.batch_between(pairs, pairs, form, quartets, sink);
+    }
+
+    /// Like [`batch`](Self::batch), with ab and cd from different lists.
+    pub(crate) fn batch_between(
+        &mut self,
+        ab_pairs: &ShellPairs,
+        cd_pairs: &ShellPairs,
+        form: Form,
+        quartets: &[(u32, u32)],
+        sink: &mut dyn FnMut(usize, &[f64]),
+    ) {
         let Some(&(ab, cd)) = quartets.first() else {
             return;
         };
-        let (bra, ket) = (pairs.get(ab).l, pairs.get(cd).l);
+        let (bra, ket) = (ab_pairs.get(ab).l, cd_pairs.get(cd).l);
         assert!(
             quartets
                 .iter()
-                .all(|&(ab, cd)| (pairs.get(ab).l, pairs.get(cd).l) == (bra, ket)),
+                .all(|&(ab, cd)| (ab_pairs.get(ab).l, cd_pairs.get(cd).l) == (bra, ket)),
             "the quartets of a batch must be of one class"
         );
         // (ab|cd) = (cd|ab), so the higher class can always come first.
         let swap = bra < ket;
         let (first, second) = if swap { (ket, bra) } else { (bra, ket) };
+        let (bra_pairs, ket_pairs) = if swap {
+            (cd_pairs, ab_pairs)
+        } else {
+            (ab_pairs, cd_pairs)
+        };
         let class = Class {
             l: [first.0, first.1, second.0, second.1].map(usize::from),
         };
-        let size = |l: (u8, u8)| n_functions(l.0, pairs.kind()) * n_functions(l.1, pairs.kind());
+        let size = |l: (u8, u8)| n_functions(l.0, form) * n_functions(l.1, form);
         let (first_size, second_size) = (size(first), size(second));
         for values in &mut self.values {
             values.resize(first_size * second_size, 0.0);
@@ -181,7 +210,9 @@ impl EriEngine {
             let (ab, cd) = (lanes.map(|q| q.0), lanes.map(|q| q.1));
             let (bra, ket) = if swap { (cd, ab) } else { (ab, cd) };
             let job = Job {
-                pairs,
+                bra_pairs,
+                ket_pairs,
+                form,
                 bra,
                 ket,
                 class,
@@ -212,8 +243,8 @@ impl EriEngine {
     /// Computes four quartets. The result is in `scratch.block`, ket by bra.
     fn run(&mut self, job: &Job) {
         let scratch = &mut self.scratch;
-        gather(job.pairs, &job.bra, &mut scratch.bra);
-        gather(job.pairs, &job.ket, &mut scratch.ket);
+        gather(job.bra_pairs, &job.bra, &mut scratch.bra);
+        gather(job.ket_pairs, &job.ket, &mut scratch.ket);
         match self.level {
             SimdLevel::Portable => portable::compute(job, scratch),
             // SAFETY: both ways to set the level check that the computer has it.
@@ -287,14 +318,13 @@ fn hgp<V: Vector>(job: &Job, kernel: Kernel, scratch: &mut Scratch) {
         }
     }
 
-    let kind = job.pairs.kind();
-    let ab = separation::<V>(job.pairs, &job.bra);
-    let cd = separation::<V>(job.pairs, &job.ket);
+    let ab = separation::<V>(job.bra_pairs, &job.bra);
+    let cd = separation::<V>(job.ket_pairs, &job.ket);
     transfer::<V>(la, lb, ket_size, &ab, block, spare);
-    let bra_size = in_kind::<V>(la, lb, kind, ket_size, block, spare);
+    let bra_size = in_kind::<V>(la, lb, job.form, ket_size, block, spare);
     transpose::<V>(bra_size, ket_size, block, spare);
     transfer::<V>(lc, ld, bra_size, &cd, block, spare);
-    in_kind::<V>(lc, ld, kind, bra_size, block, spare);
+    in_kind::<V>(lc, ld, job.form, bra_size, block, spare);
 }
 
 #[inline(always)]
@@ -315,12 +345,11 @@ fn rys<V: Vector>(job: &Job, scratch: &mut Scratch) {
     }
     (scratch.bra, scratch.ket) = (bra, ket);
 
-    let kind = job.pairs.kind();
     let Scratch { block, spare, .. } = scratch;
     let [la, lb, lc, ld] = class.l;
-    let bra_size = in_kind::<V>(la, lb, kind, nc * nd, block, spare);
+    let bra_size = in_kind::<V>(la, lb, job.form, nc * nd, block, spare);
     transpose::<V>(bra_size, nc * nd, block, spare);
-    in_kind::<V>(lc, ld, kind, bra_size, block, spare);
+    in_kind::<V>(lc, ld, job.form, bra_size, block, spare);
 }
 
 /// Lines up the primitives of four pairs. Shorter lists are filled up with zeros.
@@ -465,33 +494,36 @@ fn clear(block: &mut Vec<Lanes>, size: usize) {
     block.resize(size, Lanes::default());
 }
 
-fn n_functions(l: u8, kind: AngularKind) -> usize {
-    match kind {
-        AngularKind::Cartesian => n_cart(l),
-        AngularKind::Spherical => n_sph(l),
+fn n_functions(l: u8, form: Form) -> usize {
+    match form {
+        Form::Plain | Form::Normalized(AngularKind::Cartesian) => n_cart(l),
+        Form::Normalized(AngularKind::Spherical) => n_sph(l),
     }
 }
 
 /// Turns the rows of `block`, one for each pair of Cartesian functions of `l1` and `l2`, into
-/// normalized functions of the kind asked for. Returns the new number of rows.
+/// functions of the form asked for. Returns the new number of rows.
 #[inline(always)]
 fn in_kind<V: Vector>(
     l1: usize,
     l2: usize,
-    kind: AngularKind,
+    form: Form,
     width: usize,
     block: &mut Vec<Lanes>,
     spare: &mut Vec<Lanes>,
 ) -> usize {
     let n1 = n_cart(l1 as u8);
-    let m2 = n_functions(l2 as u8, kind);
+    let m2 = n_functions(l2 as u8, form);
+    let Form::Normalized(kind) = form else {
+        return n1 * m2;
+    };
     if l2 > 1 {
         transform::<V>(l2, kind, n1, width, block, spare);
     }
     if l1 > 1 {
         transform::<V>(l1, kind, 1, m2 * width, block, spare);
     }
-    n_functions(l1 as u8, kind) * m2
+    n_functions(l1 as u8, form) * m2
 }
 
 /// Transforms the middle index of `block`, which has `before` values ahead of it and `after`

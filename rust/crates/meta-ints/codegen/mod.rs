@@ -12,8 +12,9 @@ use std::fmt::Write;
 
 use plan::{Node, Side, cartesian, plan};
 
-/// Highest angular momentum on each of the four centers.
-const HIGHEST: [usize; 4] = [2, 2, 2, 2];
+/// Highest angular momentum on each of the four centers. The derivatives of integrals over s, p
+/// and d shells need one f.
+const HIGHEST: [usize; 4] = [3, 2, 2, 2];
 
 /// Source text of all kernels, and of the functions that look them up.
 pub fn kernels() -> String {

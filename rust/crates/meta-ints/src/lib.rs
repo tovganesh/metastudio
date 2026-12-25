@@ -14,7 +14,7 @@ mod rys;
 mod simd;
 
 pub use boys::{MAX_ORDER, boys, boys_lanes};
-pub use deriv::{kinetic_gradient, nuclear_gradient, overlap_gradient};
+pub use deriv::{PairDensity, eri_gradient, kinetic_gradient, nuclear_gradient, overlap_gradient};
 pub use engine::EriEngine;
 pub use one_electron::{dipole, kinetic, nuclear, overlap, potential_at};
 pub use pair::ShellPairs;

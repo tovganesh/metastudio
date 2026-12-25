@@ -5,6 +5,7 @@
 //! power, minus the power times the function with one less.
 
 use std::f64::consts::PI;
+use std::ops::Range;
 
 use faer::MatRef;
 use meta_basis::{AngularKind, BasisSet, MAX_L, cart_scale, cart_to_sph, n_cart, n_sph};
@@ -12,7 +13,9 @@ use meta_mol::Molecule;
 use rayon::prelude::*;
 
 use crate::boys;
+use crate::engine::{EriEngine, Form};
 use crate::one_electron::{Line, POWERS, Pair, Primitive, shell_pairs};
+use crate::pair::ShellPairs;
 
 /// One vector for each atom.
 type Gradient = Vec<[f64; 3]>;
@@ -391,4 +394,343 @@ fn hermite_integrals(highest: usize, p: f64, pc: [f64; 3], out: &mut Vec<f64>) {
         }
         out[0] = (-2.0 * p).powi(m as i32) * f[m];
     }
+}
+
+/// Highest angular momentum of the functions in a two-electron gradient.
+const MAX_GRADIENT_L: u8 = MAX_L - 1;
+
+/// Quartets handled at once.
+const BATCH: usize = 64;
+
+/// Pairs of a group that one task combines with another group.
+const PAIRS_PER_TASK: usize = 8;
+
+/// Weights Γ for two-electron integrals (μν|λσ), with the same symmetry: exchanging μ and ν, λ
+/// and σ, or the two pairs changes nothing.
+pub trait PairDensity: Sync {
+    /// Writes Γ for the functions of four shells, given as places in the basis set. The index of
+    /// `d` changes fastest.
+    fn block(&self, a: usize, b: usize, c: usize, d: usize, out: &mut [f64]);
+
+    /// Not less than the largest element of the block, without regard to sign.
+    fn bound(&self, a: usize, b: usize, c: usize, d: usize) -> f64;
+
+    /// Not less than any element at all. A good value saves looking at every quartet.
+    fn largest(&self) -> f64 {
+        f64::INFINITY
+    }
+}
+
+/// Σ Γ_μνλσ ∂(μν|λσ), summed over all functions, for each of `atoms` atoms. Shell quartets whose
+/// largest integral times weight is estimated below `cutoff` are left out.
+///
+/// # Panics
+/// If the basis set has functions above f, or more atoms.
+pub fn eri_gradient(
+    b: &BasisSet,
+    pairs: &ShellPairs,
+    g: &dyn PairDensity,
+    cutoff: f64,
+    atoms: usize,
+) -> Gradient {
+    assert!(
+        b.shells().iter().all(|shell| shell.l <= MAX_GRADIENT_L),
+        "two-electron gradients support basis functions up to f"
+    );
+    assert!(
+        b.shells().iter().all(|shell| shell.atom < atoms),
+        "the basis set has functions on more than {atoms} atoms"
+    );
+    let schwarz = pairs.schwarz();
+    let groups: Vec<Vec<u32>> = pairs
+        .groups()
+        .into_iter()
+        .map(|range| {
+            let mut group: Vec<u32> = range.map(|i| i as u32).collect();
+            group.sort_by(|&i, &j| schwarz[j as usize].total_cmp(&schwarz[i as usize]));
+            group
+        })
+        .collect();
+    let mut tasks = Vec::new();
+    for bra in 0..groups.len() {
+        for ket in 0..=bra {
+            let starts = (0..groups[bra].len()).step_by(PAIRS_PER_TASK);
+            let end = |start| groups[bra].len().min(start + PAIRS_PER_TASK);
+            tasks.extend(starts.map(|start| (bra, ket, start..end(start))));
+        }
+    }
+    let shared = Shared {
+        basis: b,
+        density: g,
+        pairs,
+        derived: [0, 1].map(|side| [false, true].map(|up| pairs.derived(side, up))),
+        cutoff,
+        smallest: cutoff / g.largest(),
+    };
+    tasks
+        .par_iter()
+        .fold(
+            || Worker::new(&shared, atoms),
+            |mut worker, (bra, ket, range): &(usize, usize, Range<usize>)| {
+                worker.run(&groups[*bra], &groups[*ket], bra == ket, range.clone());
+                worker
+            },
+        )
+        .map(|worker| worker.gradient)
+        .reduce(|| vec![[0.0; 3]; atoms], add)
+}
+
+struct Shared<'a> {
+    basis: &'a BasisSet,
+    density: &'a dyn PairDensity,
+    pairs: &'a ShellPairs,
+    /// With a power less or more, for the first and the second function.
+    derived: [[ShellPairs; 2]; 2],
+    cutoff: f64,
+    /// Products of two Schwarz bounds up to this cannot matter.
+    smallest: f64,
+}
+
+struct Worker<'a> {
+    shared: &'a Shared<'a>,
+    engine: EriEngine,
+    quartets: Vec<(u32, u32)>,
+    /// Pair densities of the waiting quartets, for plain Cartesian functions.
+    density: Vec<f64>,
+    block: Vec<f64>,
+    spare: Vec<f64>,
+    gradient: Gradient,
+}
+
+impl<'a> Worker<'a> {
+    fn new(shared: &'a Shared<'a>, atoms: usize) -> Self {
+        Self {
+            shared,
+            engine: EriEngine::new(shared.basis),
+            quartets: Vec::with_capacity(BATCH),
+            density: Vec::new(),
+            block: Vec::new(),
+            spare: Vec::new(),
+            gradient: vec![[0.0; 3]; atoms],
+        }
+    }
+
+    /// Combines some pairs of `bra` with all of `ket`, or with those up to itself if it is the
+    /// `same` group.
+    fn run(&mut self, bra: &[u32], ket: &[u32], same: bool, range: Range<usize>) {
+        let shared = self.shared;
+        let schwarz = shared.pairs.schwarz();
+        let atom = |shell: usize| shared.basis.shells()[shell].atom;
+        for i in range {
+            let ab = bra[i];
+            let (a, b) = shared.pairs.pair(ab as usize);
+            let ket = if same { &ket[..=i] } else { ket };
+            for &cd in ket {
+                let bound = schwarz[ab as usize] * schwarz[cd as usize];
+                if bound <= shared.smallest {
+                    break;
+                }
+                let (c, d) = shared.pairs.pair(cd as usize);
+                // Nothing changes when all four move together.
+                let one_atom = [b, c, d].iter().all(|&shell| atom(shell) == atom(a));
+                if one_atom || bound * shared.density.bound(a, b, c, d) <= shared.cutoff {
+                    continue;
+                }
+                self.quartets.push((ab, cd));
+                if self.quartets.len() == BATCH {
+                    self.flush();
+                }
+            }
+        }
+        self.flush();
+    }
+
+    /// Adds the contributions of the waiting quartets, which are of one class.
+    fn flush(&mut self) {
+        let shared = self.shared;
+        let Some(&(ab, cd)) = self.quartets.first() else {
+            return;
+        };
+        let shells = |(ab, cd): (u32, u32)| {
+            let (a, b) = shared.pairs.pair(ab as usize);
+            let (c, d) = shared.pairs.pair(cd as usize);
+            [a, b, c, d]
+        };
+        let l = shells((ab, cd)).map(|shell| shared.basis.shells()[shell].l);
+        let size: usize = l.iter().map(|&l| n_cart(l)).product();
+        self.load_densities(l);
+
+        let atoms: Vec<[usize; 4]> = self
+            .quartets
+            .iter()
+            .map(|&quartet| shells(quartet).map(|shell| shared.basis.shells()[shell].atom))
+            .collect();
+        // The force on one atom follows from the others. It is the one with the most work.
+        let left_out: Vec<usize> = atoms
+            .iter()
+            .map(|atoms| {
+                let work = |atom| {
+                    let centers = atoms.iter().zip(l).filter(|(a, _)| **a == atom);
+                    centers.map(|(_, l)| 1 + l).sum::<u8>()
+                };
+                atoms
+                    .iter()
+                    .copied()
+                    .max_by_key(|&atom| work(atom))
+                    .unwrap_or(0)
+            })
+            .collect();
+        let mut chosen = Vec::with_capacity(BATCH);
+        let mut quartets = Vec::with_capacity(BATCH);
+        for center in 0..4 {
+            chosen.clear();
+            chosen.extend((0..atoms.len()).filter(|&q| atoms[q][center] != left_out[q]));
+            quartets.clear();
+            quartets.extend(chosen.iter().map(|&q| self.quartets[q]));
+            for up in [false, true] {
+                if !up && l[center] == 0 {
+                    continue;
+                }
+                let derived = &shared.derived[center % 2][usize::from(up)];
+                let (bra, ket) = if center < 2 {
+                    (derived, shared.pairs)
+                } else {
+                    (shared.pairs, derived)
+                };
+                let contraction = Contraction::new(l, center, up);
+                let gradient = &mut self.gradient;
+                let density = &self.density;
+                let sink = &mut |n: usize, block: &[f64]| {
+                    let q = chosen[n];
+                    let sum = contraction.sum(&density[q * size..(q + 1) * size], block);
+                    for k in 0..3 {
+                        gradient[atoms[q][center]][k] += sum[k];
+                        gradient[left_out[q]][k] -= sum[k];
+                    }
+                };
+                self.engine
+                    .batch_between(bra, ket, Form::Plain, &quartets, sink);
+            }
+        }
+        self.quartets.clear();
+    }
+
+    /// Fetches the pair densities, for functions of the angular momenta `l`.
+    fn load_densities(&mut self, l: [u8; 4]) {
+        let shared = self.shared;
+        let kind = shared.basis.kind();
+        let sizes = l.map(|l| n_functions(l, kind));
+        let plain = l.map(n_cart);
+        self.density.clear();
+        for &(ab, cd) in &self.quartets {
+            let (a, b) = shared.pairs.pair(ab as usize);
+            let (c, d) = shared.pairs.pair(cd as usize);
+            let (block, spare) = (&mut self.block, &mut self.spare);
+            block.clear();
+            block.resize(sizes.iter().product(), 0.0);
+            shared.density.block(a, b, c, d, block);
+            for i in (0..4).rev() {
+                let before = sizes[..i].iter().product();
+                let after = plain[i + 1..].iter().product();
+                to_plain(block, spare, before, l[i], after, kind);
+            }
+            // How many equivalent quartets this one stands for.
+            let twice = |different: bool| if different { 2.0 } else { 1.0 };
+            let weight = twice(a != b) * twice(c != d) * twice(ab != cd);
+            self.density
+                .extend(block.iter().map(|value| weight * value));
+        }
+    }
+}
+
+/// How to combine a pair density with integrals that have a power more or less at one center.
+struct Contraction {
+    /// For each function of the center: its place in the density and that of the derived one in
+    /// the integrals, the direction, and the factor.
+    terms: Vec<(usize, usize, usize, f64)>,
+    /// Size, and distance in the density and in the integrals, of the other three indices. The
+    /// last is the innermost.
+    others: [(usize, usize, usize); 3],
+}
+
+impl Contraction {
+    fn new(l: [u8; 4], center: usize, up: bool) -> Self {
+        let mut derived = l;
+        if up {
+            derived[center] += 1;
+        } else {
+            derived[center] -= 1;
+        }
+        let in_density = strides([0, 1, 2, 3], l);
+        // The engine wants the higher angular momentum first in each pair.
+        let mut order = [0, 1, 2, 3];
+        for pair in [0, 2] {
+            if derived[pair] < derived[pair + 1] {
+                order.swap(pair, pair + 1);
+            }
+        }
+        let in_integrals = strides(order, derived);
+
+        let low = &POWERS[usize::from(l[center])];
+        let high = &POWERS[usize::from(derived[center])];
+        let mut terms = Vec::new();
+        for (from, power) in low.iter().enumerate() {
+            for axis in 0..3 {
+                let mut to = *power;
+                let factor = if up {
+                    to[axis] += 1;
+                    1.0
+                } else if to[axis] > 0 {
+                    to[axis] -= 1;
+                    -(power[axis] as f64)
+                } else {
+                    continue;
+                };
+                let to = high.iter().position(|p| *p == to);
+                let to = to.expect("every power is in the list");
+                terms.push((
+                    from * in_density[center],
+                    to * in_integrals[center],
+                    axis,
+                    factor,
+                ));
+            }
+        }
+        let mut others = [(0, 0, 0); 3];
+        let rest = (0..4).filter(|&i| i != center);
+        for (slot, i) in others.iter_mut().zip(rest) {
+            *slot = (n_cart(l[i]), in_density[i], in_integrals[i]);
+        }
+        Self { terms, others }
+    }
+
+    fn sum(&self, density: &[f64], integrals: &[f64]) -> [f64; 3] {
+        let mut sums = [0.0; 3];
+        let [first, second, third] = self.others;
+        for &(from, to, axis, factor) in &self.terms {
+            let mut sum = 0.0;
+            for i in 0..first.0 {
+                for j in 0..second.0 {
+                    let from = from + i * first.1 + j * second.1;
+                    let to = to + i * first.2 + j * second.2;
+                    for k in 0..third.0 {
+                        sum += density[from + k * third.1] * integrals[to + k * third.2];
+                    }
+                }
+            }
+            sums[axis] += factor * sum;
+        }
+        sums
+    }
+}
+
+/// Distance between neighbours of each of four indices, when they are stored in this order.
+fn strides(order: [usize; 4], l: [u8; 4]) -> [usize; 4] {
+    let mut strides = [0; 4];
+    let mut stride = 1;
+    for i in order.into_iter().rev() {
+        strides[i] = stride;
+        stride *= n_cart(l[i]);
+    }
+    strides
 }

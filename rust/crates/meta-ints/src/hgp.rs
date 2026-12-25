@@ -1,4 +1,4 @@
-//! Kernels for s, p and d shells, written by the build script. See `codegen`.
+//! Kernels for s, p and d shells and at most one f shell, written by the build script. See `codegen`.
 
 use crate::engine::Primitive;
 use crate::simd::{LANES, Lanes, Register, xyz};
