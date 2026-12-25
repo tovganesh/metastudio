@@ -49,6 +49,11 @@ fn with_cutoff(
             what: "gradients support basis functions up to f; use a smaller basis set".to_string(),
         });
     }
+    if r.density_fitted {
+        return Err(ScfError::Unsupported {
+            what: "there are no gradients with density fitting; turn it off".to_string(),
+        });
+    }
     let fits = |spin: &crate::SpinState| {
         spin.density.nrows() == b.len() && spin.coefficients.nrows() == b.len()
     };

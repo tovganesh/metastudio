@@ -626,10 +626,10 @@ pub fn xc_matrix(b: &BasisSet, g: &Grid, f: Functional, densities: &[MatRef<f64>
 
 **Files:** Create `rust/crates/meta-scf/src/ri.rs`; modify `scf.rs`, `method.rs`; tests in `tests/ri.rs`.
 
-**Interfaces — Produces:** `pub struct RiJ` with `new(b: &BasisSet, aux: &BasisSet) -> Result<Self, ScfError>` and `coulomb(&self, d: MatRef<f64>) -> Mat<f64>`; `ScfOptions` gains `density_fitting: bool`, default `false`. The auxiliary set is `def2-universal-jfit`. Two- and three-index integrals use `EriEngine` with an s shell of exponent 0 and coefficient 1, built through `from_shells`, as the partner. Gradients with fitting return `ScfError::Unsupported { what }` in this version **(my call)**.
+**Interfaces — Produces:** `pub struct RiJ` with `new(b: &BasisSet, aux: &BasisSet) -> Result<Self, ScfError>` and `coulomb(&self, d: MatRef<f64>) -> Mat<f64>`; `ScfOptions` gains `density_fitting: bool`, default `false`. The auxiliary set is `def2-universal-jfit`. Two- and three-index integrals use `EriEngine` with an s shell of exponent 0 and coefficient 1, built through `ShellPairs::single`, as the partner. Gradients with fitting return `ScfError::Unsupported { what }` in this version **(my call)**.
 
-- [ ] **Step 1: Write the failing tests:** water and C2H6 PBE/def2-SVP energies differ from exact Coulomb by less than 1e-4 hartree per atom and by more than 0; the result's `warnings` names the approximation; it is off by default; requesting a gradient with it returns `Unsupported`; the exponent-0 partner reproduces an `oracle` three-index value to 1e-12.
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. **Step 5:** Commit: `add optional density-fitted Coulomb`.
+- [x] **Step 1: Write the failing tests:** water and C2H6 PBE/def2-SVP energies differ from exact Coulomb by less than 1e-4 hartree per atom and by more than 0; the result's `warnings` names the approximation; it is off by default; requesting a gradient with it returns `Unsupported`; the exponent-0 partner reproduces an `oracle` three-index value to 1e-12.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. **Step 5:** Commit: `add optional density-fitted Coulomb`.
 
 ### Task 19: Engine, command line and Python
 

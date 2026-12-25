@@ -8,9 +8,10 @@ use meta_mol::Molecule;
 use crate::dft::{Functional, Grid, XcBuilder};
 use crate::diis::Diis;
 use crate::guess::{axial_density, check_centers, sad_density};
-use crate::jk::JkBuilder;
+use crate::jk::{JkBuilder, JkThresholds};
 use crate::method::{Reference, ScfError, ScfOptions, ScfResult, SpinState, Theory};
 use crate::orth::{is_finite, largest, orbital_gradient, orbitals, orthonormal, trace_of_product};
+use crate::ri::{FITTING_SET, RiJ};
 
 /// The orbital gradient has to halve within this many iterations.
 const PATIENCE: usize = 10;
@@ -96,9 +97,24 @@ fn solve(
             electrons: alpha + beta,
         });
     }
+    let (thresholds, fitted) = if o.density_fitting {
+        let fitted = RiJ::new(basis, &BasisSet::load(FITTING_SET, m, None)?)?;
+        // The exact integrals are then needed for exchange only.
+        let coulomb = f64::INFINITY;
+        (
+            JkThresholds {
+                coulomb,
+                ..o.thresholds
+            },
+            Some(fitted),
+        )
+    } else {
+        (o.thresholds, None)
+    };
     let system = System {
         core: kinetic(basis) + nuclear(basis, m),
-        jk: JkBuilder::new(basis, o.thresholds),
+        jk: JkBuilder::new(basis, thresholds),
+        fitted,
         xc: functional.map(|(f, grid)| XcBuilder::new(basis, grid, f)),
         exact_exchange: functional.map_or(1.0, |(f, _)| f.exact_exchange()),
         repulsion: m.nuclear_repulsion(),
@@ -116,6 +132,12 @@ fn solve(
              for this geometry",
             result.dropped_functions,
             basis.len()
+        ));
+    }
+    if o.density_fitting {
+        result.density_fitted = true;
+        result.warnings.push(format!(
+            "the Coulomb energy is approximate, by density fitting with {FITTING_SET}"
         ));
     }
     let exact = exact_s_squared(alpha - beta);
@@ -184,6 +206,8 @@ struct System<'a> {
     core: Mat<f64>,
     x: Mat<f64>,
     jk: JkBuilder<'a>,
+    /// Computes the Coulomb matrix instead of `jk`, if there is one.
+    fitted: Option<RiJ>,
     /// The functional, if there is one.
     xc: Option<XcBuilder<'a>>,
     /// Share of Hartree-Fock exchange.
@@ -405,10 +429,23 @@ impl System<'_> {
     fn two_electron(&self, densities: &[Mat<f64>]) -> Vec<Mat<f64>> {
         let n = self.core.nrows();
         let views: Vec<_> = densities.iter().map(|d| d.as_ref()).collect();
-        let parts = self.jk.build(&views, self.exact_exchange != 0.0);
+        let exchange = self.exact_exchange != 0.0;
+        let parts = if exchange || self.fitted.is_none() {
+            self.jk.build(&views, exchange)
+        } else {
+            densities.iter().map(|_| (Mat::zeros(n, n), None)).collect()
+        };
         let mut coulomb = Mat::zeros(n, n);
-        for (j, _) in &parts {
-            coulomb += j;
+        if let Some(fitted) = &self.fitted {
+            let mut total = Mat::zeros(n, n);
+            for density in densities {
+                total += density;
+            }
+            coulomb = fitted.coulomb(total.as_ref());
+        } else {
+            for (j, _) in &parts {
+                coulomb += j;
+            }
         }
         parts
             .into_iter()
@@ -464,6 +501,7 @@ impl System<'_> {
             spins,
             iterations,
             dropped_functions: 0,
+            density_fitted: false,
             warnings,
         })
     }

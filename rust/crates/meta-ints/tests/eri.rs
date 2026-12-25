@@ -374,3 +374,57 @@ fn mixed_classes_are_refused() {
     let quartets: Vec<_> = (0..pairs.len() as u32).map(|i| (i, i)).collect();
     EriEngine::new(&basis).batch(&pairs, &quartets, &mut |_, _| {});
 }
+
+/// A function that is 1 everywhere turns four-center integrals into three- and two-center ones.
+#[test]
+fn single_shells() {
+    let mut random = Random(77);
+    let one = Shell {
+        atom: 0,
+        l: 0,
+        center: [0.0; 3],
+        exps: vec![0.0],
+        coefs: vec![1.0],
+        offset: 0,
+    };
+    for kind in [Cartesian, Spherical] {
+        let mut shells = |momenta: &[u8]| -> BasisSet {
+            let shells = momenta.iter().map(|&l| {
+                let center = random.center();
+                random.shell(l, center)
+            });
+            BasisSet::from_shells(shells.collect(), kind)
+        };
+        let fitting = shells(&[2, 0, 4, 1, 3, 0, 4]);
+        let basis = shells(&[0, 1, 2, 3, 1]);
+        let singles = ShellPairs::single(&fitting, CUTOFF);
+        let pairs = ShellPairs::new(&basis, CUTOFF);
+        assert_eq!(singles.len(), fitting.shells().len());
+        let mut engine = EriEngine::new(&basis);
+        let mut check = |others: &ShellPairs, shells: &BasisSet, alone: bool| {
+            for i in 0..singles.len() {
+                let (p, _) = singles.pair(i);
+                for j in 0..others.len() {
+                    let (a, b) = others.pair(j);
+                    let ket = [
+                        &shells.shells()[a],
+                        if alone { &one } else { &shells.shells()[b] },
+                    ];
+                    let exact = oracle::eri(&fitting.shells()[p], &one, ket[0], ket[1], kind);
+                    let bound = singles.schwarz()[i] * others.schwarz()[j];
+                    assert!(
+                        exact
+                            .iter()
+                            .all(|x| x.abs() <= bound * (1.0 + 1e-9) + 1e-12)
+                    );
+                    let quartet = [(i as u32, j as u32)];
+                    engine.batch_between(&singles, others, &quartet, &mut |_, block| {
+                        assert!(error(block, &exact) < 1e-12, "{p} {a} {b} {kind:?}");
+                    });
+                }
+            }
+        };
+        check(&pairs, &basis, false);
+        check(&singles, &fitting, true);
+    }
+}

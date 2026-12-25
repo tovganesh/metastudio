@@ -40,6 +40,10 @@ pub struct ScfOptions {
     /// Other iterations only add the change of the density to the Fock matrix.
     pub full_rebuild_every: usize,
     pub thresholds: JkThresholds,
+    /// Approximates the Coulomb energy by density fitting with def2-universal-jfit, which changes
+    /// energies by less than 1e-4 hartree per atom with double-zeta basis sets, and by more with
+    /// STO-3G. It saves the most time without exact exchange. There are no gradients with it.
+    pub density_fitting: bool,
 }
 
 impl Default for ScfOptions {
@@ -52,6 +56,7 @@ impl Default for ScfOptions {
             overlap_cutoff: 1e-7,
             full_rebuild_every: 10,
             thresholds: JkThresholds::default(),
+            density_fitting: false,
         }
     }
 }
@@ -80,6 +85,8 @@ pub struct ScfResult {
     pub dropped_functions: usize,
     /// Expectation value of S².
     pub s_squared: f64,
+    /// Whether the Coulomb energy is approximate.
+    pub density_fitted: bool,
     pub warnings: Vec<String>,
 }
 

@@ -56,7 +56,7 @@ impl ShellPairs {
     /// `primitive_cutoff` are left out; 1e-14 keeps integrals correct to about 1e-12.
     pub fn new(basis: &BasisSet, primitive_cutoff: f64) -> Self {
         let shells = basis.shells();
-        let mut found: Vec<(ShellPair, Primitives)> = (0..shells.len())
+        let found = (0..shells.len())
             .into_par_iter()
             .flat_map_iter(|i| {
                 (0..=i).filter_map(move |j| {
@@ -65,20 +65,33 @@ impl ShellPairs {
                     } else {
                         (j, i)
                     };
-                    let list = primitives(&shells[a], &shells[b], primitive_cutoff);
-                    (!list.is_empty()).then(|| {
-                        let pair = ShellPair {
-                            shells: (a, b),
-                            l: (shells[a].l, shells[b].l),
-                            ab: [0, 1, 2].map(|k| shells[a].center[k] - shells[b].center[k]),
-                            first: 0,
-                            count: list.len(),
-                        };
-                        (pair, list)
-                    })
+                    pair_up(shells, a, b, primitive_cutoff)
                 })
             })
             .collect();
+        Self::from_found(found, basis)
+    }
+
+    /// Pairs each shell with a function that is 1 everywhere, so that integrals with these pairs
+    /// are over three centers, or two. The second place of each pair means nothing.
+    pub fn single(basis: &BasisSet, primitive_cutoff: f64) -> Self {
+        let mut shells = basis.shells().to_vec();
+        let one = shells.len();
+        shells.push(Shell {
+            atom: 0,
+            l: 0,
+            center: [0.0; 3],
+            exps: vec![0.0],
+            coefs: vec![1.0],
+            offset: 0,
+        });
+        let found = (0..one)
+            .filter_map(|i| pair_up(&shells, i, one, primitive_cutoff))
+            .collect();
+        Self::from_found(found, basis)
+    }
+
+    fn from_found(mut found: Vec<(ShellPair, Primitives)>, basis: &BasisSet) -> Self {
         found.sort_by_key(|(pair, _)| (pair.l, pair.count));
 
         let mut pairs = Vec::with_capacity(found.len());
@@ -213,6 +226,21 @@ impl ShellPairs {
             })
             .collect()
     }
+}
+
+/// The pair of shells `a` and `b`, unless all of its primitives are negligible.
+fn pair_up(shells: &[Shell], a: usize, b: usize, cutoff: f64) -> Option<(ShellPair, Primitives)> {
+    let list = primitives(&shells[a], &shells[b], cutoff);
+    (!list.is_empty()).then(|| {
+        let pair = ShellPair {
+            shells: (a, b),
+            l: (shells[a].l, shells[b].l),
+            ab: [0, 1, 2].map(|k| shells[a].center[k] - shells[b].center[k]),
+            first: 0,
+            count: list.len(),
+        };
+        (pair, list)
+    })
 }
 
 fn primitives(a: &Shell, b: &Shell, cutoff: f64) -> Primitives {
