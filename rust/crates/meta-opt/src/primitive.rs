@@ -65,6 +65,14 @@ pub(crate) enum Primitive {
 
 /// Rotations below this, as half the sine of the angle, are taken to be infinitesimal.
 const TINY: f64 = 1e-6;
+/// Ordinary angles above this are stale.
+const NEARLY_STRAIGHT: f64 = 175.0 * PI / 180.0;
+/// Linear bends of angles below this are stale.
+const BENT: f64 = 155.0 * PI / 180.0;
+/// Axes that were perpendicular to a chain are stale when their share along it is above this.
+const TILTED: f64 = 0.6;
+/// Rotations by more than this are stale. At π they jump.
+const TURNED: f64 = 2.0;
 
 impl Primitive {
     pub fn value(&self, x: &[Vector]) -> f64 {
@@ -194,6 +202,27 @@ impl Primitive {
                 let d = scale(factor, unit_derivative(sub(x[last], x[first]), axis));
                 vec![(last, d), (first, scale(-1.0, d))]
             }
+        }
+    }
+
+    /// Whether the atoms have moved to where this coordinate is no longer a good one.
+    pub fn is_stale(&self, x: &[Vector]) -> bool {
+        let straight = |i: usize, j: usize, k: usize| angle(x[i], x[j], x[k]) > NEARLY_STRAIGHT;
+        match *self {
+            Self::Angle { i, j, k } => straight(i, j, k),
+            Self::Torsion { i, j, k, l } => straight(i, j, k) || straight(j, k, l),
+            Self::LinearBend { i, j, k, axis } => {
+                angle(x[i], x[j], x[k]) < BENT || dot(unit(sub(x[k], x[i])), axis).abs() > TILTED
+            }
+            Self::Rotation {
+                ref atoms,
+                ref reference,
+                ..
+            } => norm(Turn::new(atoms, reference, x).vector()) > TURNED,
+            Self::Direction {
+                first, last, axis, ..
+            } => dot(unit(sub(x[last], x[first])), axis).abs() > TILTED,
+            Self::Distance { .. } | Self::OutOfPlane { .. } | Self::Translation { .. } => false,
         }
     }
 
