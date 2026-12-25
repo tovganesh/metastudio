@@ -4,6 +4,7 @@ use faer::Mat;
 use meta_basis::BasisError;
 use thiserror::Error;
 
+use crate::dft::{Functional, GridSpec};
 use crate::jk::JkThresholds;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,16 @@ pub enum Reference {
     Restricted,
     /// Separate orbitals for the two spins.
     Unrestricted,
+}
+
+/// How the energy of the electrons is computed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Theory {
+    HartreeFock,
+    Dft {
+        functional: Functional,
+        grid: GridSpec,
+    },
 }
 
 #[derive(Clone, Debug)]

@@ -4,6 +4,7 @@
 use faer::Mat;
 use meta_basis::{AngularKind, BasisSet};
 use meta_mol::{Atom, Element, Molecule};
+use meta_scf::Functional;
 
 pub fn molecule(atoms: &[(&str, [f64; 3])], charge: i32, multiplicity: u32) -> Molecule {
     let atoms = atoms
@@ -24,6 +25,17 @@ pub const WATER: [(&str, [f64; 3]); 3] = [
 
 pub fn water() -> Molecule {
     molecule(&WATER, 0, 1)
+}
+
+/// Turned so that nothing lies along an axis.
+pub fn rotated(m: &Molecule) -> Molecule {
+    let ((s, c), (t, d)) = (0.7_f64.sin_cos(), 0.4_f64.sin_cos());
+    let turn = |[x, y, z]: [f64; 3]| {
+        let (x, y) = (c * x - s * y, s * x + c * y);
+        [x, d * y - t * z, t * y + d * z]
+    };
+    let positions: Vec<[f64; 3]> = m.atoms().iter().map(|a| turn(a.position)).collect();
+    m.with_positions(&positions).unwrap()
 }
 
 /// A symmetric matrix with elements from -1 to 1, the same one for the same seed.
@@ -91,7 +103,9 @@ pub struct Case {
     pub basis: BasisSet,
     pub unrestricted: bool,
     pub energy: f64,
+    /// Not stored for density functionals.
     pub s_squared: f64,
+    pub functional: Option<Functional>,
     /// Hartree per bohr.
     pub gradient: Vec<[f64; 3]>,
 }
@@ -105,7 +119,16 @@ fn vectors(value: &serde_json::Value) -> Vec<[f64; 3]> {
 
 /// All of `hf.json`.
 pub fn fixtures() -> Vec<Case> {
-    let data = fixture("hf.json");
+    cases("hf.json")
+}
+
+/// All of `dft.json`.
+pub fn dft_fixtures() -> Vec<Case> {
+    cases("dft.json")
+}
+
+fn cases(file: &str) -> Vec<Case> {
+    let data = fixture(file);
     let cases = data["cases"].as_array().unwrap().iter();
     cases
         .map(|case| {
@@ -134,7 +157,10 @@ pub fn fixtures() -> Vec<Case> {
                 molecule,
                 unrestricted: case["reference"] == "unrestricted",
                 energy: case["energy"].as_f64().unwrap(),
-                s_squared: case["s_squared"].as_f64().unwrap(),
+                s_squared: case["s_squared"].as_f64().unwrap_or(f64::NAN),
+                functional: case["functional"]
+                    .as_str()
+                    .map(|name| Functional::parse(name).unwrap()),
                 gradient: vectors(&case["gradient"]),
             }
         })

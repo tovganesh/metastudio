@@ -5,10 +5,11 @@ use meta_basis::BasisSet;
 use meta_ints::{kinetic, nuclear, overlap};
 use meta_mol::Molecule;
 
+use crate::dft::{Functional, Grid, XcBuilder};
 use crate::diis::Diis;
 use crate::guess::{axial_density, check_centers, sad_density};
 use crate::jk::JkBuilder;
-use crate::method::{Reference, ScfError, ScfOptions, ScfResult, SpinState};
+use crate::method::{Reference, ScfError, ScfOptions, ScfResult, SpinState, Theory};
 use crate::orth::{is_finite, largest, orbital_gradient, orbitals, orthonormal, trace_of_product};
 
 /// The orbital gradient has to halve within this many iterations.
@@ -19,16 +20,59 @@ const RECOVERED: f64 = 1e-2;
 const LEVEL_SHIFT: f64 = 0.3;
 /// Largest excess of S² that is not worth a warning.
 const SPIN_CONTAMINATION: f64 = 0.1;
+/// Largest error of the number of electrons on the grid, for each electron, without a warning.
+const LOST_ELECTRONS: f64 = 1e-3;
 /// Share of the previous density kept in careful steps.
 const DAMPING: f64 = 0.3;
 
-/// Computes the Hartree-Fock energy and orbitals of a molecule.
-///
-/// `guess` is a density to start from: that of all electrons if restricted, otherwise alpha and
-/// beta. The basis set must be the one for the present positions of the atoms. Runs on the threads of the current rayon pool.
+/// Computes the Hartree-Fock energy and orbitals of a molecule: [`run_scf`] without a functional.
 pub fn run_hf(
     m: &Molecule,
     basis: &BasisSet,
+    r: Reference,
+    o: &ScfOptions,
+    guess: Option<&[Mat<f64>]>,
+) -> Result<ScfResult, ScfError> {
+    run_scf(m, basis, &Theory::HartreeFock, r, o, guess)
+}
+
+/// Computes the energy and orbitals of a molecule.
+///
+/// `guess` is a density to start from: that of all electrons if restricted, otherwise alpha and
+/// beta. The basis set must be the one for the present positions of the atoms. Runs on the threads of the current rayon pool.
+pub fn run_scf(
+    m: &Molecule,
+    basis: &BasisSet,
+    t: &Theory,
+    r: Reference,
+    o: &ScfOptions,
+    guess: Option<&[Mat<f64>]>,
+) -> Result<ScfResult, ScfError> {
+    match *t {
+        Theory::HartreeFock => solve(m, basis, None, r, o, guess),
+        Theory::Dft { functional, grid } => {
+            let grid = Grid::new(m, grid)?;
+            solve(m, basis, Some((functional, &grid)), r, o, guess)
+        }
+    }
+}
+
+/// As [`run_scf`] with a functional, integrated over the given points.
+pub fn run_ks_on_grid(
+    m: &Molecule,
+    basis: &BasisSet,
+    f: Functional,
+    g: &Grid,
+    r: Reference,
+    o: &ScfOptions,
+) -> Result<ScfResult, ScfError> {
+    solve(m, basis, Some((f, g)), r, o, None)
+}
+
+fn solve(
+    m: &Molecule,
+    basis: &BasisSet,
+    functional: Option<(Functional, &Grid)>,
     r: Reference,
     o: &ScfOptions,
     guess: Option<&[Mat<f64>]>,
@@ -55,6 +99,8 @@ pub fn run_hf(
     let system = System {
         core: kinetic(basis) + nuclear(basis, m),
         jk: JkBuilder::new(basis, o.thresholds),
+        xc: functional.map(|(f, grid)| XcBuilder::new(basis, grid, f)),
+        exact_exchange: functional.map_or(1.0, |(f, _)| f.exact_exchange()),
         repulsion: m.nuclear_repulsion(),
         per_orbital: if occupied.len() == 1 { 2.0 } else { 1.0 },
         overlap,
@@ -138,6 +184,10 @@ struct System<'a> {
     core: Mat<f64>,
     x: Mat<f64>,
     jk: JkBuilder<'a>,
+    /// The functional, if there is one.
+    xc: Option<XcBuilder<'a>>,
+    /// Share of Hartree-Fock exchange.
+    exact_exchange: f64,
     repulsion: f64,
     /// Occupied orbitals of each spin.
     occupied: Vec<usize>,
@@ -211,6 +261,8 @@ struct TwoElectron {
 /// Energy, Fock matrices and orbital gradients of some densities.
 struct Point {
     energy: f64,
+    /// Electrons found on the grid, if there is one.
+    electrons: Option<f64>,
     fock: Vec<Mat<f64>>,
     gradient: Vec<Mat<f64>>,
     largest_gradient: f64,
@@ -309,12 +361,17 @@ impl System<'_> {
                 increments: 0,
             },
         };
-        let mut energy = self.repulsion;
+        let views: Vec<_> = densities.iter().map(|d| d.as_ref()).collect();
+        let xc = self.xc.as_ref().map(|xc| xc.build(&views));
+        let mut energy = self.repulsion + xc.as_ref().map_or(0.0, |xc| xc.energy);
         let (mut focks, mut gradients) = (Vec::new(), Vec::new());
         let mut largest_gradient = 0.0_f64;
-        for (density, two_electron) in densities.iter().zip(&new.fock) {
-            let fock = &self.core + two_electron;
+        for (spin, (density, two_electron)) in densities.iter().zip(&new.fock).enumerate() {
+            let mut fock = &self.core + two_electron;
             energy += 0.5 * trace_of_product(density.as_ref(), (&self.core + &fock).as_ref());
+            if let Some(xc) = &xc {
+                fock += &xc.potentials[spin];
+            }
             let gradient = orbital_gradient(
                 fock.as_ref(),
                 density.as_ref(),
@@ -337,26 +394,27 @@ impl System<'_> {
         *built = Some(new);
         Ok(Point {
             energy,
+            electrons: xc.map(|xc| xc.electrons),
             fock: focks,
             gradient: gradients,
             largest_gradient,
         })
     }
 
-    /// Coulomb of all electrons minus exchange with those of the same spin.
+    /// Coulomb of all electrons, minus the share of exchange with those of the same spin.
     fn two_electron(&self, densities: &[Mat<f64>]) -> Vec<Mat<f64>> {
         let n = self.core.nrows();
         let views: Vec<_> = densities.iter().map(|d| d.as_ref()).collect();
-        let parts = self.jk.build(&views, true);
+        let parts = self.jk.build(&views, self.exact_exchange != 0.0);
         let mut coulomb = Mat::zeros(n, n);
         for (j, _) in &parts {
             coulomb += j;
         }
         parts
             .into_iter()
-            .map(|(_, k)| {
-                let exchange = k.expect("exchange was asked for");
-                &coulomb - Scale(1.0 / self.per_orbital) * exchange
+            .map(|(_, exchange)| match exchange {
+                Some(k) => &coulomb - Scale(self.exact_exchange / self.per_orbital) * k,
+                None => coulomb.clone(),
             })
             .collect()
     }
@@ -390,13 +448,23 @@ impl System<'_> {
                 density,
             });
         }
+        let electrons = self.per_orbital * self.occupied.iter().sum::<usize>() as f64;
+        let mut warnings = Vec::new();
+        if let Some(found) = point.electrons
+            && (found - electrons).abs() > LOST_ELECTRONS * electrons
+        {
+            warnings.push(format!(
+                "the grid finds {found:.4} electrons instead of {electrons}, so the energy may \
+                 be inaccurate; use a finer grid"
+            ));
+        }
         Ok(ScfResult {
             energy: point.energy,
             s_squared: self.s_squared(&spins),
             spins,
             iterations,
             dropped_functions: 0,
-            warnings: Vec::new(),
+            warnings,
         })
     }
 }
