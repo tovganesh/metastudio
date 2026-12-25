@@ -619,8 +619,8 @@ pub fn xc_matrix(b: &BasisSet, g: &Grid, f: Functional, densities: &[MatRef<f64>
 
 **Interfaces — Produces:** `dipole(m, b, r) -> [f64; 3]` (atomic units), `mulliken_charges(m, b, r) -> Vec<f64>`, `struct CubeGrid { origin: [f64; 3], step: [f64; 3], counts: [usize; 3] }` with `CubeGrid::around(m, spacing, margin)`, `enum Field { Orbital { spin: usize, index: usize }, Density, Potential }`, `evaluate_field(m, b, r, field, &CubeGrid) -> Result<Vec<f64>, ScfError>`, `write_cube(m, &CubeGrid, values, title) -> String`. `ScfError` gains `NoSuchOrbital { spin, index, available }`.
 
-- [ ] **Step 1: Write the failing tests:** water/STO-3G dipole 1.533998 D within 1e-4 (1 a.u. = 2.541746 D); charges −0.253146 and 0.126573 within 1e-5; charges sum to the molecular charge; the density cube of water integrates to 10 within 0.05 at 0.1 bohr spacing and 6 bohr margin, `#[ignore]`; the potential far from OH− tends to −1/r within 1% beyond 30 bohr along a direction perpendicular to the dipole; a missing orbital is refused; the cube header has the right atom count and steps.
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. **Step 5:** Commit: `add properties and cube files`.
+- [x] **Step 1: Write the failing tests:** water/STO-3G dipole 1.533998 D within 1e-4 (1 a.u. = 2.541746 D); charges −0.253146 and 0.126573 within 1e-5; charges sum to the molecular charge; the density cube of water integrates to 10 within 0.05 at 0.1 bohr spacing and 6 bohr margin, `#[ignore]`; the potential far from OH− tends to −1/r within 1% beyond 30 bohr along a direction perpendicular to the dipole; a missing orbital is refused; the cube header has the right atom count and steps.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. **Step 5:** Commit: `add properties and cube files`.
 
 ### Task 18: Density-fitted Coulomb
 

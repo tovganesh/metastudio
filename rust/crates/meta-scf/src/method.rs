@@ -114,6 +114,15 @@ pub enum ScfError {
     },
     #[error("there is no functional named '{name}'; {hint}")]
     UnknownFunctional { name: String, hint: &'static str },
+    #[error(
+        "there is no orbital {index} of spin {spin}, counted from 0; the calculation has \
+         {available} of that spin"
+    )]
+    NoSuchOrbital {
+        spin: usize,
+        index: usize,
+        available: usize,
+    },
     #[error("{what}")]
     Unsupported { what: String },
     #[error(transparent)]
