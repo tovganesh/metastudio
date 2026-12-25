@@ -23,6 +23,10 @@ Windows path.
 | `functionals` | `functionals.json` | Functional values at 60 densities |
 | `lebedev` | `lebedev.json` | Angular rules with 14, 50, 302 and 590 points |
 | `timing` | `timing.json` | α-tocopherol RHF/6-31G(d) |
+| `speed` | none | The same without the gradient; used by `speed.sh` |
+
+`speed.sh` times this program and PySCF in turns in the same container. See
+[BENCHMARKS.md](../../BENCHMARKS.md).
 
 - PySCF reads its basis sets from `crates/meta-basis/data`, so both programs use the same numbers.
   `fetch_basis.py` downloads those files.

@@ -1,0 +1,107 @@
+//! Shared by the tests; not every test file uses all of it.
+#![allow(dead_code)]
+
+use faer::Mat;
+use meta_basis::{AngularKind, BasisSet};
+use meta_mol::{Atom, Element, Molecule};
+
+pub fn molecule(atoms: &[(&str, [f64; 3])], charge: i32, multiplicity: u32) -> Molecule {
+    let atoms = atoms
+        .iter()
+        .map(|&(symbol, position)| Atom {
+            element: Element::from_symbol(symbol).unwrap(),
+            position,
+        })
+        .collect();
+    Molecule::new(atoms, charge, multiplicity).unwrap()
+}
+
+pub const WATER: [(&str, [f64; 3]); 3] = [
+    ("O", [0.0, -0.143225816552, 0.0]),
+    ("H", [1.638036840407, 1.136548822547, 0.0]),
+    ("H", [-1.638036840407, 1.136548822547, 0.0]),
+];
+
+pub fn water() -> Molecule {
+    molecule(&WATER, 0, 1)
+}
+
+/// A symmetric matrix with elements from -1 to 1, the same one for the same seed.
+pub fn random_symmetric(n: usize, seed: u64) -> Mat<f64> {
+    let mut state = seed;
+    let mut matrix = Mat::zeros(n, n);
+    for i in 0..n {
+        for j in 0..=i {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let value = (state >> 11) as f64 / (1_u64 << 52) as f64 - 1.0;
+            matrix[(i, j)] = value;
+            matrix[(j, i)] = value;
+        }
+    }
+    matrix
+}
+
+pub fn largest_difference(a: &Mat<f64>, b: &Mat<f64>) -> f64 {
+    assert_eq!((a.nrows(), a.ncols()), (b.nrows(), b.ncols()));
+    let mut largest = 0.0;
+    for j in 0..a.ncols() {
+        for i in 0..a.nrows() {
+            let difference = (a[(i, j)] - b[(i, j)]).abs();
+            // f64::max would drop a NaN.
+            assert!(!difference.is_nan(), "not a number at ({i}, {j})");
+            largest = f64::max(largest, difference);
+        }
+    }
+    largest
+}
+
+/// One calculation done with PySCF.
+pub struct Case {
+    pub name: String,
+    pub molecule: Molecule,
+    pub basis: BasisSet,
+    pub unrestricted: bool,
+    pub energy: f64,
+    pub s_squared: f64,
+}
+
+/// All of `hf.json`.
+pub fn fixtures() -> Vec<Case> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/hf.json");
+    let text = std::fs::read_to_string(path).unwrap();
+    let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let cases = data["cases"].as_array().unwrap().iter();
+    cases
+        .map(|case| {
+            let symbols = case["symbols"].as_array().unwrap().iter();
+            let positions = case["positions"].as_array().unwrap();
+            let atoms: Vec<(&str, [f64; 3])> = symbols
+                .zip(positions)
+                .map(|(symbol, p)| {
+                    (
+                        symbol.as_str().unwrap(),
+                        [0, 1, 2].map(|k| p[k].as_f64().unwrap()),
+                    )
+                })
+                .collect();
+            let charge = case["charge"].as_i64().unwrap() as i32;
+            let multiplicity = case["multiplicity"].as_u64().unwrap() as u32;
+            let molecule = molecule(&atoms, charge, multiplicity);
+            let kind = match case["kind"].as_str().unwrap() {
+                "cartesian" => AngularKind::Cartesian,
+                _ => AngularKind::Spherical,
+            };
+            let name = case["basis"].as_str().unwrap();
+            Case {
+                name: case["name"].as_str().unwrap().to_string(),
+                basis: BasisSet::load(name, &molecule, Some(kind)).unwrap(),
+                molecule,
+                unrestricted: case["reference"] == "unrestricted",
+                energy: case["energy"].as_f64().unwrap(),
+                s_squared: case["s_squared"].as_f64().unwrap(),
+            }
+        })
+        .collect()
+}

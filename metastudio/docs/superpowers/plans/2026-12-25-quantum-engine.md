@@ -398,10 +398,10 @@ impl<'a> JkBuilder<'a> {
 
 J_μν = Σ D_λσ (μν|λσ) and K_μν = Σ D_λσ (μλ|νσ), with no factors of ½.
 
-- [ ] **Step 1: Write the failing tests:** J and K equal those from the full `oracle::eri` tensor to 1e-10 for water/6-31G* with a random symmetric density; two densities in one call equal two calls to 1e-13; results with 1 and 8 threads agree to 1e-11; a zero density gives zero; for ten waters 20 bohr apart, screening skips at least 90% of shell quartets while J and K stay within 1e-8 of the unscreened result.
-- [ ] **Step 2:** Run `cargo test -p meta-scf --test jk`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Sort pairs by Schwarz value within each class and stop the inner loop early. Screen with Q_ab·Q_cd times the largest relevant density element, separately for J and K. Give rayon tasks of roughly equal estimated cost. Each thread owns its J and K; sum them at the end.
-- [ ] **Step 4:** Expected: pass. **Step 5:** Commit: `add direct Coulomb and exchange builder`.
+- [x] **Step 1: Write the failing tests:** J and K equal those from the full `oracle::eri` tensor to 1e-10 for water/6-31G* with a random symmetric density; two densities in one call equal two calls to 1e-13; results with 1 and 8 threads agree to 1e-11; a zero density gives zero; for ten waters 20 bohr apart, screening skips at least 90% of shell quartets while J and K stay within 1e-8 of the unscreened result.
+- [x] **Step 2:** Run `cargo test -p meta-scf --test jk`. Expected: FAIL.
+- [x] **Step 3:** Implement. Sort pairs by Schwarz value within each class and stop the inner loop early. Screen with Q_ab·Q_cd times the largest relevant density element, separately for J and K. Give rayon tasks of roughly equal estimated cost. Each thread owns its J and K; sum them at the end.
+- [x] **Step 4:** Expected: pass. **Step 5:** Commit: `add direct Coulomb and exchange builder`.
 
 ### Task 9: Restricted Hartree-Fock
 
@@ -430,7 +430,7 @@ pub fn sad_density(m: &Molecule, basis: &BasisSet) -> Result<Mat<f64>, ScfError>
 - Incremental Fock: build from the density change, with a full build every 10 iterations and one before declaring convergence.
 - If the orbital gradient has not halved in 10 iterations, clear DIIS, apply a 0.3 hartree level shift and 30% damping until it falls below 1e-2, then resume plain DIIS.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn water_table()        // five RHF rows above, epsilon 1e-7
@@ -447,9 +447,9 @@ pub fn sad_density(m: &Molecule, basis: &BasisSet) -> Result<Mat<f64>, ScfError>
 
 If the H12 ring drops nothing at 1e-7, reduce the spacing until its smallest overlap eigenvalue is below the cutoff. The property under test must stay real.
 
-- [ ] **Step 2:** Run `cargo test -p meta-scf --test rhf --release`. Expected: FAIL.
-- [ ] **Step 3:** Implement with a core-Hamiltonian guess; make `water_table` pass. Commit: `add restricted Hartree-Fock`.
-- [ ] **Step 4:** Add SAD, incremental builds and stall recovery. Expected: whole file passes. Commit: `add SAD guess and SCF recovery`.
+- [x] **Step 2:** Run `cargo test -p meta-scf --test rhf --release`. Expected: FAIL.
+- [x] **Step 3:** Implement with a core-Hamiltonian guess; make `water_table` pass. Commit: `add restricted Hartree-Fock`.
+- [x] **Step 4:** Add SAD, incremental builds and stall recovery. Expected: whole file passes. Commit: `add SAD guess and SCF recovery`.
 
 ### Task 10: Unrestricted Hartree-Fock
 
@@ -457,7 +457,7 @@ If the H12 ring drops nothing at 1e-7, reduce the spacing until its smallest ove
 
 **Interfaces:** same `run_hf` with `Reference::Unrestricted`; two `spins` entries, alpha first. Split the SAD density by electron count for the starting spins. One DIIS space holds both spins' errors together.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn oh_radical()        // −75.3821418719 within 1e-7; s_squared 0.755341 within 1e-5
@@ -467,8 +467,8 @@ If the H12 ring drops nothing at 1e-7, reduce the spacing until its smallest ove
 #[test] fn spin_contamination_warns() // warning when s_squared exceeds the exact value by more than 0.1
 ```
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. If a fixture converges to a higher solution than PySCF's stable one, improve the starting guess for that case; do not loosen the tolerance.
-- [ ] **Step 5:** Commit: `add unrestricted Hartree-Fock`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. If a fixture converges to a higher solution than PySCF's stable one, improve the starting guess for that case; do not loosen the tolerance.
+- [x] **Step 5:** Commit: `add unrestricted Hartree-Fock`.
 
 ### Task 11: Speed gate
 
@@ -476,10 +476,10 @@ If the H12 ring drops nothing at 1e-7, reduce the spacing until its smallest ove
 
 **The test:** α-tocopherol, RHF/6-31G(d) Cartesian, 565 functions, 8 threads, SCF tolerance 1e-8, integrals recomputed each iteration, geometry `metastudio/benchmarks/molecules/alpha-tocopherol.sdf`.
 
-- [ ] **Step 1:** Write `speed.sh` so both programs run **inside the same Linux container setup** with 8 threads, one after the other. PySCF in Docker against our program on native Windows would not be a fair comparison. Take the median of three runs, and report time per Fock build as well as total time.
-- [ ] **Step 2:** Run it. Expected: energies agree to 1e-6 hartree. Target: our time ≤ 3 × PySCF's; goal ≤ 2 ×. A first PySCF figure is in the appendix.
-- [ ] **Step 3:** If over 3 ×, profile and improve in this order: screening counts, batch filling, the most expensive classes, contraction handling, thread balance. Re-run the integral tests after each change.
-- [ ] **Step 4:** Record machine, versions and results in `BENCHMARKS.md`. Open **PR 3** with the figures. **MTA work does not start until the gate is met or the author accepts another figure.** Gradients and DFT may proceed.
+- [x] **Step 1:** Write `speed.sh` so both programs run **inside the same Linux container setup** with 8 threads, one after the other. PySCF in Docker against our program on native Windows would not be a fair comparison. Take the median of three runs, and report time per Fock build as well as total time.
+- [x] **Step 2:** Run it. Expected: energies agree to 1e-6 hartree. Target: our time ≤ 3 × PySCF's; goal ≤ 2 ×. A first PySCF figure is in the appendix.
+- [x] **Step 3:** If over 3 ×, profile and improve in this order: screening counts, batch filling, the most expensive classes, contraction handling, thread balance. Re-run the integral tests after each change.
+- [x] **Step 4:** Record machine, versions and results in `BENCHMARKS.md`. Open **PR 3** with the figures. **MTA work does not start until the gate is met or the author accepts another figure.** Gradients and DFT may proceed.
 
 ---
 
