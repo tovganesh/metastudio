@@ -1,5 +1,10 @@
 MeTA Studio is programmable IDE tailored for a computational chemist.
 
+**Two versions are in this repository:**
+
+  * `metastudio/` is the Java version described in the [2009 paper](https://doi.org/10.1002/jcc.21088). It is kept permanently as the historical version. The rest of this page is about it.
+  * [`rust/`](rust/README.md) is the current version, rewritten from the ground up.
+
 (This project was orginally hosted at: https://code.google.com/p/metastudio/, has moved to GitHub as Google Code is closing down.)
 
 Main features include:

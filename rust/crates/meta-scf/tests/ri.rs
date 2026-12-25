@@ -144,3 +144,31 @@ fn empty_fitting_set_is_refused() {
         Err(ScfError::Unsupported { .. })
     ));
 }
+
+/// Threads add numbers up in a different order each time. That must stay far below the threshold
+/// of the SCF, or the energy of a large molecule never settles.
+#[test]
+fn rounding_errors_are_not_amplified() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../metastudio/benchmarks/molecules/alpha-tocopherol.sdf"
+    );
+    let m = meta_mol::read_file(path.as_ref(), None, 1).unwrap();
+    let basis = BasisSet::load("def2-SVP", &m, None).unwrap();
+    let density = sad_density(&m, &basis).unwrap();
+    let ri = RiJ::new(&basis, &BasisSet::load(FITTING, &m, None).unwrap()).unwrap();
+    let energy = || {
+        let coulomb = ri.coulomb(density.as_ref());
+        let column = |j: usize| -> f64 {
+            (0..basis.len())
+                .map(|i| 0.5 * density[(i, j)] * coulomb[(i, j)])
+                .sum()
+        };
+        (0..basis.len()).map(column).sum::<f64>()
+    };
+    let first = energy();
+    for _ in 0..5 {
+        let change = (energy() - first).abs();
+        assert!(change < 1e-10, "{change:.1e} of {first}");
+    }
+}

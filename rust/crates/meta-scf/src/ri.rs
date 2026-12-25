@@ -17,7 +17,8 @@ use crate::orth::eigen;
 
 /// Name of the fitting functions used by [`ScfOptions`](crate::ScfOptions).
 pub(crate) const FITTING_SET: &str = "def2-universal-jfit";
-/// Integrals whose contribution is estimated to be below this are left out.
+/// Integrals whose contribution is estimated to be below this are left out. For 81 atoms, that
+/// changes the Coulomb energy by about 1e-12 hartree.
 const CUTOFF: f64 = 1e-12;
 /// Combinations of fitting functions are left out when their repulsion with themselves is below
 /// this, with that of each function scaled to 1. They cannot be told from rounding errors.
@@ -34,8 +35,8 @@ pub struct RiJ {
     ranges: Vec<[Range<usize>; 2]>,
     fitting: ShellPairs,
     fitting_ranges: Vec<Range<usize>>,
-    /// Inverse of the repulsion between the fitting functions.
-    inverse: Mat<f64>,
+    /// X with XXᵀ the inverse of the repulsion between the fitting functions.
+    half_inverse: Mat<f64>,
     /// Shell pairs of one class each.
     chunks: Vec<Range<usize>>,
 }
@@ -65,7 +66,7 @@ impl RiJ {
             fitting_ranges: (0..fitting.len())
                 .map(|i| functions(&aux, fitting.pair(i).0))
                 .collect(),
-            inverse: inverse(&aux, &fitting)?,
+            half_inverse: half_inverse(&aux, &fitting)?,
             chunks: chunks.collect(),
             pairs,
             fitting,
@@ -84,7 +85,8 @@ impl RiJ {
             "the density must match the basis set"
         );
         let repulsion = self.repulsion(d);
-        let coefficients = &self.inverse * &repulsion;
+        // Multiplying with the whole inverse would amplify rounding errors far more.
+        let coefficients = &self.half_inverse * (self.half_inverse.transpose() * &repulsion);
 
         let largest: Vec<f64> = self
             .fitting_ranges
@@ -218,8 +220,8 @@ fn functions(basis: &BasisSet, shell: usize) -> Range<usize> {
     shell.offset..shell.offset + size
 }
 
-/// Inverse of (P|Q) for the independent combinations of the fitting functions.
-fn inverse(aux: &BasisSet, fitting: &ShellPairs) -> Result<Mat<f64>, ScfError> {
+/// X with XXᵀ the inverse of (P|Q), for the independent combinations of the fitting functions.
+fn half_inverse(aux: &BasisSet, fitting: &ShellPairs) -> Result<Mat<f64>, ScfError> {
     let groups = fitting.groups();
     let rows: Vec<Vec<(usize, usize, Vec<f64>)>> = (0..fitting.len())
         .into_par_iter()
@@ -255,8 +257,7 @@ fn inverse(aux: &BasisSet, fitting: &ShellPairs) -> Result<Mat<f64>, ScfError> {
     let scaled = Mat::from_fn(n, n, |i, j| scale[i] * metric[(i, j)] * scale[j]);
     let (values, vectors) = eigen(scaled.as_ref(), "repulsion of the fitting functions")?;
     let dropped = values.iter().take_while(|&&v| v < DEPENDENT).count();
-    let half = Mat::from_fn(n, n - dropped, |i, j| {
+    Ok(Mat::from_fn(n, n - dropped, |i, j| {
         scale[i] * vectors[(i, j + dropped)] / values[j + dropped].sqrt()
-    });
-    Ok(&half * half.transpose())
+    }))
 }

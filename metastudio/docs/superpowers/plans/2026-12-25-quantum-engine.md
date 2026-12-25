@@ -669,11 +669,11 @@ r = ms.QM(method="hf", basis="6-31g*").gradient(mol)      # r.energy, r.gradient
 
 **Files:** Create `rust/README.md`, `rust/crates/meta-scf/tests/acceptance.rs` (`#[ignore]`); modify the root `README.md` and `rust/BENCHMARKS.md`.
 
-- [ ] **Step 1:** Write `acceptance.rs`, one test per row of spec section 5.6, using the fixtures. It adds no new physics; it proves the table in one command.
-- [ ] **Step 2:** Run `cargo test --release` and `cargo test --release -- --ignored` as two jobs, one after the other so they do not compete for cores. Expected: all pass. Record how long the everyday suite takes. If it is over 90 seconds, move the slowest tests to the ignored group.
-- [ ] **Step 3:** Re-run the speed gate and record it.
-- [ ] **Step 4:** Write `rust/README.md`: build, use, supported methods, accuracy and speed figures as measured, and known limits. In the root `README.md`, add a short section: the Java code is the historical version described in the 2009 paper (https://doi.org/10.1002/jcc.21088) and is kept permanently; `rust/` is the current version. Change nothing else there.
-- [ ] **Step 5:** Commit: `document the engine`. Open **PR 6**.
+- [x] **Step 1:** Write `acceptance.rs`, one test per row of spec section 5.6, using the fixtures. It adds no new physics; it proves the table in one command.
+- [x] **Step 2:** Run `cargo test --release` and `cargo test --release -- --ignored` as two jobs, one after the other so they do not compete for cores. Expected: all pass. Record how long the everyday suite takes. If it is over 90 seconds, move the slowest tests to the ignored group.
+- [x] **Step 3:** Re-run the speed gate and record it.
+- [x] **Step 4:** Write `rust/README.md`: build, use, supported methods, accuracy and speed figures as measured, and known limits. In the root `README.md`, add a short section: the Java code is the historical version described in the 2009 paper (https://doi.org/10.1002/jcc.21088) and is kept permanently; `rust/` is the current version. Change nothing else there.
+- [x] **Step 5:** Commit: `document the engine`. Open **PR 6**.
 
 ---
 
