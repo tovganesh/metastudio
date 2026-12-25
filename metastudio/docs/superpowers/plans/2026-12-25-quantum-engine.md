@@ -63,7 +63,7 @@ Inputs the design implies but does not spell out, most likely first. Each has a 
 
 Each PR starts from the current `master` after the previous one is merged. If one is still awaiting review, base the next branch on it and say so in the description. Every PR description lists what was tested and its numbers.
 
-- [ ] **PR 0:** create branch `docs/rust-design`, add only `metastudio/docs/superpowers/` and `metastudio/benchmarks/`, push the branch, and open the PR. Do not add `metastudio/.claude/`.
+- [x] **PR 0:** create branch `docs/rust-design`, add only `metastudio/docs/superpowers/` and `metastudio/benchmarks/`, push the branch, and open the PR. Do not add `metastudio/.claude/`.
 
 ## File map
 
@@ -153,10 +153,10 @@ pub trait EnergyModel: Send + Sync {
 pub struct ModelError { pub message: String, pub source: Option<Box<dyn std::error::Error + Send + Sync>> }
 ```
 
-`MolError` variants: `UnknownElement(String)`, `Parse { line, message }`, `CoincidentAtoms { i, j, distance }`, `BadMultiplicity { electrons, multiplicity }`, `NoElectrons`, `Empty`. Atoms closer than 0.1 bohr are coincident.
+`MolError` variants: `UnknownElement(String)`, `Parse { line, message }`, `CoincidentAtoms { i, j, distance }`, `BadMultiplicity { electrons, multiplicity }`, `NoElectrons`, `Empty`, `NotFinite { atom }`, `AtomCount { expected, found }`. Atoms closer than 0.1 bohr are coincident.
 
-- [ ] **Step 1:** Create the workspace and a CI workflow that runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --release` on `windows-latest`, `ubuntu-latest` and `macos-latest` (ARM, so NEON is exercised). Trigger on pull requests touching `rust/**`.
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 1:** Create the workspace and a CI workflow that runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --release` on `windows-latest`, `ubuntu-latest` and `macos-latest` (ARM, so NEON is exercised). Trigger on pull requests touching `rust/**`.
+- [x] **Step 2: Write the failing tests**
 
 ```rust
 #[test] fn water_repulsion()        { assert_abs_diff_eq!(water().nuclear_repulsion(), 8.002367061811, epsilon = 1e-11); }
@@ -171,10 +171,10 @@ pub struct ModelError { pub message: String, pub source: Option<Box<dyn std::err
 #[test] fn windows_line_endings_are_accepted()  // same molecule from \r\n text
 ```
 
-- [ ] **Step 3:** Run `cargo test -p meta-mol`. Expected: does not compile, names missing.
-- [ ] **Step 4:** Implement the interface above.
-- [ ] **Step 5:** Run `cargo test -p meta-mol`. Expected: all pass.
-- [ ] **Step 6:** Commit: `add Rust workspace and molecule model`.
+- [x] **Step 3:** Run `cargo test -p meta-mol`. Expected: does not compile, names missing.
+- [x] **Step 4:** Implement the interface above.
+- [x] **Step 5:** Run `cargo test -p meta-mol`. Expected: all pass.
+- [x] **Step 6:** Commit: `add Rust workspace and molecule model`.
 
 ### Task 2: Basis sets
 
@@ -199,15 +199,18 @@ impl BasisSet {
 }
 pub fn n_cart(l: u8) -> usize;  pub fn n_sph(l: u8) -> usize;
 pub fn cart_to_sph(l: u8) -> &'static [f64];    // n_sph × n_cart, row major, for unit-normalized functions
+pub fn cart_scale(l: u8) -> &'static [f64];     // factor per Cartesian function; coefs normalize only xˡ
 pub fn available() -> &'static [&'static str];
 ```
+
+`coefs` give xˡ unit self-overlap. Integral code must multiply every other Cartesian function (xy, xyz, …) by its `cart_scale` factor.
 
 `kind: None` uses the set's convention: Cartesian for 3-21G and the 6-31G family, spherical for all others. `BasisError`: `UnknownBasis { name, available }`, `MissingElement { basis, symbol }`.
 
 Sets to include: STO-3G, 3-21G, 6-31G, 6-31G*, 6-31G**, 6-31+G*, 6-31++G**, 6-311G, 6-311G*, 6-311G**, 6-311++G**, cc-pVDZ, cc-pVTZ, def2-SVP, def2-TZVP, def2-universal-jfit. Accept `6-31G(d)` and `6-31G(d,p)` spellings, case-insensitive.
 
-- [ ] **Step 1:** Write `fetch_basis.py`. It downloads `https://www.basissetexchange.org/api/basis/<name>/format/json/?elements=1-36` and writes `data/<name>.json` unchanged. The slash before `?` matters: without it the server returns a redirect. Percent-encode `*` as `%2A`. Run it and commit the data with a `data/README.md` giving source, date and each set's revision.
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 1:** Write `fetch_basis.py`. It downloads `https://www.basissetexchange.org/api/basis/<name>/format/json/?elements=<list>`, asking only for the elements up to Kr that the set has (the server answers 404 if any is missing), and writes `data/<name>.json` unchanged. The slash before `?` matters: without it the server returns a redirect. Percent-encode `*` as `%2A`. Run it and commit the data with a `data/README.md` giving source, date and each set's revision.
+- [x] **Step 2: Write the failing tests**
 
 ```rust
 #[test] fn water_function_counts() // STO-3G 7; 6-31G* 19 Cartesian, 18 spherical; cc-pVTZ 58; def2-TZVP 43
@@ -221,10 +224,10 @@ Sets to include: STO-3G, 3-21G, 6-31G, 6-31G*, 6-31G**, 6-31+G*, 6-31++G**, 6-31
 
 Coverage checked on 2026-12-25: cc-pVDZ and cc-pVTZ lack K. The diffuse 6-31G sets lack K to Kr. 6-311G* lacks Sc to Zn, and 6-311++G** lacks He and Sc to Kr. The error must cover all of these.
 
-- [ ] **Step 3:** Run `cargo test -p meta-basis`. Expected: FAIL.
-- [ ] **Step 4:** Implement. Embed the JSON with `include_bytes!` and parse each set once, on first use.
-- [ ] **Step 5:** Run `cargo test -p meta-basis`. Expected: pass.
-- [ ] **Step 6:** Commit: `add basis set library`.
+- [x] **Step 3:** Run `cargo test -p meta-basis`. Expected: FAIL.
+- [x] **Step 4:** Implement. Embed the JSON with `include_bytes!` and parse each set once, on first use.
+- [x] **Step 5:** Run `cargo test -p meta-basis`. Expected: pass.
+- [x] **Step 6:** Commit: `add basis set library`.
 
 ### Task 3: Reference fixtures
 
@@ -243,10 +246,10 @@ Coverage checked on 2026-12-25: cc-pVDZ and cc-pVTZ lack K. The diffuse 6-31G se
 
 The 30 molecules: H, He, H2, H2+, Li, LiH, N2, O2 (triplet), F2, HF, HCl, CO, CO2, H2O, H2S, NH3, PH3, CH4, SiH4, C2H2, C2H4, C2H6, CH3OH, H2CO, HCN, OH, CH3, NO, NH4+, OH−. Spread the basis sets so each non-fitting set appears at least twice. Include H2O with 6-31++G** and one calculation each with K, Fe (as Fe²⁺, multiplicity 5, 3-21G) and Br in HBr. These last three are extra to the 30.
 
-- [ ] **Step 1:** Write the script. Pin `pyscf==2.15.1` and `basis_set_exchange==0.12`. Pass each basis to PySCF from Basis Set Exchange NWChem text, so both programs use the same numbers. Use SCF tolerance 1e-12. For DFT, set `grids.prune = None` and `grid_response = True`, with `atom_grid = (75, 302)` for the tables above and `(99, 590)` for `dft.json`.
-- [ ] **Step 2:** Run it in Docker. Expected: the water and OH rows equal the tables above to 1e-9 hartree.
-- [ ] **Step 3:** For each UHF case, run PySCF's internal stability check and store the lowest stable solution, so that tests do not depend on which solution a guess finds.
-- [ ] **Step 4:** Commit: `add reference values`. Open **PR 1**.
+- [x] **Step 1:** Write the script. Pin `pyscf==2.15.1` and `basis_set_exchange==0.12`. Pass each basis to PySCF from Basis Set Exchange NWChem text, so both programs use the same numbers. Use SCF tolerance 1e-12. For DFT, set `grids.prune = None` and `grid_response = True`, with `atom_grid = (75, 302)` for the tables above and `(99, 590)` for `dft.json`.
+- [x] **Step 2:** Run it in Docker. Expected: the water and OH rows equal the tables above to 1e-9 hartree.
+- [x] **Step 3:** For each UHF case, run PySCF's internal stability check and store the lowest stable solution, so that tests do not depend on which solution a guess finds.
+- [x] **Step 4:** Commit: `add reference values`. Open **PR 1**.
 
 ---
 
@@ -680,3 +683,5 @@ Measured on 2026-12-25: PySCF 2.15.1 in a Linux container (Docker on Windows) li
 | Energy at cycle 11 | −1276.98266424 hartree |
 
 This is one run, for orientation only. It reached its five-minute cap after cycle 11, when the energy was changing by 1e-8 hartree, so PySCF had not yet reported convergence and the gradient was not timed. By this figure the 3 × limit is roughly 12 minutes for the SCF and one minute per full build. Task 11 measures both programs again, side by side.
+
+A second run finished, while other builds shared the computer, and is stored in `rust/fixtures/timing.json`: 25.73 s per full build, 283.8 s for the converged SCF, 292.3 s for the gradient, energy −1276.98266424 hartree.
