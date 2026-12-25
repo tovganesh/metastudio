@@ -318,10 +318,10 @@ This code exists to catch errors in the fast code, so it shares nothing with it.
 
 **Interfaces — Produces:** `overlap(&BasisSet) -> Mat<f64>`, `kinetic(&BasisSet) -> Mat<f64>`, `nuclear(&BasisSet, &Molecule) -> Mat<f64>`, `dipole(&BasisSet, origin: [f64; 3]) -> [Mat<f64>; 3]`, `potential_at(&BasisSet, density: MatRef<f64>, points: &[[f64; 3]]) -> Vec<f64>` (electronic part).
 
-- [ ] **Step 1: Write the failing tests:** overlap, kinetic and nuclear match `oracle` to 1e-12 for every shell pair s to g, both kinds; overlap diagonal is 1; `potential_at` a nucleus-free point equals the contraction of `oracle::nuclear` with charge 1; moving the molecule by (3, −2, 5) changes nothing above 1e-11.
-- [ ] **Step 2:** Run `cargo test -p meta-ints --test one_electron`. Expected: FAIL.
-- [ ] **Step 3:** Implement with Obara-Saika recurrences, parallel over shell pairs. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add one-electron integrals`.
+- [x] **Step 1: Write the failing tests:** overlap, kinetic and nuclear match `oracle` to 1e-12 (relative above 1) for every shell pair s to g, both kinds; overlap diagonal is 1; `potential_at` a nucleus-free point equals the contraction of `oracle::nuclear` with charge 1; moving the molecule by (3, −2, 5) changes nothing above 1e-11; dipole integrals equal oracle overlaps with the first shell raised by one.
+- [x] **Step 2:** Run `cargo test -p meta-ints --test one_electron`. Expected: FAIL.
+- [x] **Step 3:** Implement with Obara-Saika recurrences, parallel over shell pairs. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add one-electron integrals`.
 
 ### Task 7: Two-electron integrals
 

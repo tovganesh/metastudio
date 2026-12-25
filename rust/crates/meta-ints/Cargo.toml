@@ -12,7 +12,10 @@ repository.workspace = true
 oracle = []
 
 [dependencies]
+faer.workspace = true
 meta-basis.workspace = true
+meta-mol.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
