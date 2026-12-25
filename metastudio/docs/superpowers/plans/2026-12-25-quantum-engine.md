@@ -346,11 +346,11 @@ pub fn simd_level() -> SimdLevel;      // detected once; METASTUDIO_SIMD=portabl
 
 **Decisions**
 - **Generator:** for each class with all l ≤ 2 (21 classes), it plans the vertical recurrence to the needed (e0|f0) targets, contracts, then applies the horizontal recurrence, and writes straight-line Rust into `OUT_DIR`. Order intermediates to minimize the count computed. The planner takes a maximum l per centre, because Task 12 reuses it with one centre raised to f.
-- **SIMD:** kernels are `#[inline(always)]` functions over `[f64; 4]`, wrapped by `#[target_feature(enable = "avx2,fma")]`, NEON and plain versions. Four quartets of the same class run together. Quartets with fewer primitive pairs are padded with zero prefactors.
-- **Rys:** used when any l ≥ 3; up to 9 roots for (gg|gg). Roots and weights in x = t² come from a discretized Stieltjes procedure on 48 Gauss-Legendre points in t, followed by diagonalizing the tridiagonal matrix. For T ≥ 80 use the positive nodes of the 2n-point Gauss-Hermite rule, with x = y²/T and weight w/√T. Checked in scratch: moments correct to 7e-14 for 3, 5, 7 and 9 roots.
+- **SIMD:** kernels are `#[inline(always)]` functions over the numbers in one register, wrapped by `#[target_feature(enable = "avx2,fma")]`, NEON and plain versions, and rerun until four lanes are done. Kernels over `[f64; 4]` took minutes to compile. No closures around vector arithmetic: they are not compiled for the instruction set, and each addition becomes a call. Four quartets of the same class run together. Quartets with fewer primitive pairs are padded with zero prefactors.
+- **Rys:** used when any l ≥ 3; up to 9 roots for (gg|gg). Roots and weights in x = t² come from a discretized Stieltjes procedure on 48 Gauss-Legendre points in t, followed by diagonalizing the tridiagonal matrix. For T ≥ 80 use the positive nodes of the 2n-point Gauss-Hermite rule, with x = y²/T and weight w/√T. Checked in scratch: moments correct to 7e-14 for 3, 5, 7 and 9 roots. This takes 1 to 4 µs, so below T = 80 the points come from polynomials fitted to it once, one per unit of T. Powers are raised on all four centres directly; moving them from A to B afterwards lost digits for tight functions on B.
 - Transform to spherical functions after contraction, one index at a time.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn rys_moments()          // Σ w x^m = F_m(T), relative 2e-13, n = 1..=9, m < 2n, T in {0, 1e-8, 0.5, 20, 79.9, 80.1, 1000}
@@ -359,18 +359,22 @@ pub fn simd_level() -> SimdLevel;      // detected once; METASTUDIO_SIMD=portabl
 #[test] fn hgp_and_rys_agree()    // same s–d quartets through both paths, 1e-12
 #[test] fn every_simd_level_agrees() // portable against detected, 1e-13
 #[test] fn padded_batches()       // batch sizes 1..=9 with mixed primitive counts
-#[test] fn shared_centres()       // (aa|aa), (aa|bb), (ab|ab) with A = B: exact zeros in A−B do not divide
+#[test] fn shared_centers()       // (aa|aa), (aa|bb), (ab|ab) with A = B: exact zeros in A−B do not divide
+#[test] fn tight_second_centers() // the quartet that lost digits, 1e-14
+#[test] fn distant_charges()      // 300 bohr apart
+#[test] fn water_in_a_real_basis() // every quartet of water/6-31G*, batched by class
+#[test] fn shells_in_any_order()  // any order of a and b, ab and cd
 #[test] fn schwarz_is_a_bound()   // |(ab|cd)| ≤ Q_ab Q_cd + 1e-14, random quartets
 ```
 
-Random quartets use centres within 6 bohr, exponents 0.1 to 50 and one to three primitives, with a fixed seed.
+Tolerances are absolute up to 1 and relative above. `rys_moments` is a unit test in `rys.rs`. Random quartets use centres within 6 bohr, exponents 0.1 to 50 and one to three primitives, with a fixed seed.
 
-- [ ] **Step 2:** Run `cargo test -p meta-ints --test eri`. Expected: FAIL.
-- [ ] **Step 3:** Implement `ShellPairs` and Rys. Run `rys_moments` and `f_and_g_classes_match_oracle`. Expected: pass. Commit: `add Rys quadrature integrals`.
-- [ ] **Step 4:** Implement the generator and portable kernels. Run `all_sp_d_classes_match_oracle`. Expected: pass. Commit: `add generated HGP kernels`.
-- [ ] **Step 5:** Add SIMD wrappers and batching. Run the whole file. Expected: pass. Commit: `run integral kernels in SIMD batches`.
-- [ ] **Step 6:** Add a criterion benchmark reporting integrals per second for (ss|ss), (ps|ps), (pp|pp), (dp|dp) and (dd|dd), portable and SIMD. Record the figures in the PR. If AVX2 is less than 2 times portable for (pp|pp), profile before continuing.
-- [ ] **Step 7:** Run `cargo test -p meta-ints --release -- --ignored`. Expected: every class passes. Check that a clean release build of the crate stays under 3 minutes. If it does not, emit fewer, shared functions. Open **PR 2**.
+- [x] **Step 2:** Run `cargo test -p meta-ints --test eri`. Expected: FAIL.
+- [x] **Step 3:** Implement `ShellPairs` and Rys. Run `rys_moments` and `f_and_g_classes_match_oracle`. Expected: pass. Commit: `add Rys quadrature integrals`.
+- [x] **Step 4:** Implement the generator and portable kernels. Run `all_sp_d_classes_match_oracle`. Expected: pass. Commit: `add generated HGP kernels`.
+- [x] **Step 5:** Add SIMD wrappers and batching. Run the whole file. Expected: pass. Commit: `run integral kernels in SIMD batches`.
+- [x] **Step 6:** Add a criterion benchmark reporting integrals per second for (ss|ss), (ps|ps), (pp|pp), (dp|dp) and (dd|dd), portable and SIMD. Record the figures in the PR. If AVX2 is less than 2 times portable for (pp|pp), profile before continuing.
+- [x] **Step 7:** Run `cargo test -p meta-ints --release -- --ignored`. Expected: every class passes. Check that a clean release build of the crate stays under 3 minutes. If it does not, emit fewer, shared functions. Open **PR 2**.
 
 ---
 
