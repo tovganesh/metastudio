@@ -11,8 +11,9 @@ use crate::guess::check_centers;
 use crate::jk::PRIMITIVE_CUTOFF;
 use crate::{ScfError, ScfResult};
 
-/// Shell quartets whose largest contribution is estimated to be below this are left out.
-const CUTOFF: f64 = 1e-10;
+/// Shell quartets whose integrals times density are estimated to be below this are left out. For
+/// 81 atoms the largest error is 2e-8 hartree per bohr; with 1e-10 it would be 2e-6.
+const CUTOFF: f64 = 1e-12;
 
 /// Derivative of the energy with respect to the position of each atom, in hartree per bohr. The
 /// forces are the negative of it.
@@ -21,6 +22,15 @@ const CUTOFF: f64 = 1e-10;
 /// the orbital gradient is small, so converge that well for finite differences or tight geometry
 /// optimization.
 pub fn hf_gradient(m: &Molecule, b: &BasisSet, r: &ScfResult) -> Result<Vec<[f64; 3]>, ScfError> {
+    with_cutoff(m, b, r, CUTOFF)
+}
+
+fn with_cutoff(
+    m: &Molecule,
+    b: &BasisSet,
+    r: &ScfResult,
+    cutoff: f64,
+) -> Result<Vec<[f64; 3]>, ScfError> {
     check_centers(m, b)?;
     if b.shells().iter().any(|shell| shell.l >= MAX_L) {
         return Err(ScfError::Unsupported {
@@ -62,7 +72,7 @@ pub fn hf_gradient(m: &Molecule, b: &BasisSet, r: &ScfResult) -> Result<Vec<[f64
     add(1.0, nuclear_gradient(b, m, total.as_ref()));
     // The orbitals stay orthonormal when the overlaps change.
     add(-1.0, overlap_gradient(b, energy_weighted.as_ref(), atoms));
-    add(1.0, eri_gradient(b, &pairs, &density, CUTOFF, atoms));
+    add(1.0, eri_gradient(b, &pairs, &density, cutoff, atoms));
     Ok(gradient)
 }
 
@@ -162,5 +172,34 @@ impl PairDensity for HfDensity {
         let largest = |blocks: &Blocks| blocks.largest.iter().fold(0.0_f64, |m, x| m.max(*x));
         let exchange: f64 = self.spins.iter().map(|spin| largest(spin).powi(2)).sum();
         0.5 * largest(&self.total).powi(2) + 2.0 * self.exchange * exchange
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Reference, ScfOptions, run_hf};
+
+    /// Many small contributions add up, so small molecules do not show a cutoff that is too large.
+    #[test]
+    fn cutoff_suits_a_large_molecule() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../metastudio/benchmarks/molecules/alpha-tocopherol.sdf"
+        );
+        let m = meta_mol::read_sdf(&std::fs::read_to_string(path).unwrap(), 1).unwrap();
+        let b = BasisSet::load("STO-3G", &m, None).unwrap();
+        // Any density like the real one will do.
+        let options = ScfOptions {
+            energy_tol: 1e-2,
+            gradient_tol: 1e-2,
+            ..ScfOptions::default()
+        };
+        let r = run_hf(&m, &b, Reference::Restricted, &options, None).unwrap();
+        let gradient = hf_gradient(&m, &b, &r).unwrap();
+        let exact = with_cutoff(&m, &b, &r, 1e-15).unwrap();
+        let pairs = gradient.iter().flatten().zip(exact.iter().flatten());
+        let error = pairs.fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(error < 1e-7, "{error:.1e}");
     }
 }
