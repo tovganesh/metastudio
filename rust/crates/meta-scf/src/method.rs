@@ -25,6 +25,25 @@ pub enum Theory {
     },
 }
 
+impl Theory {
+    /// Looks up `hf` or a functional by name, ignoring case. `grid` is for the functional.
+    pub fn parse(name: &str, grid: GridSpec) -> Result<Self, ScfError> {
+        if name.eq_ignore_ascii_case("hf") {
+            return Ok(Self::HartreeFock);
+        }
+        let functional = Functional::parse(name)?;
+        Ok(Self::Dft { functional, grid })
+    }
+
+    /// The name that [`parse`](Self::parse) accepts.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::HartreeFock => "hf",
+            Self::Dft { functional, .. } => functional.name(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ScfOptions {
     /// Converged when the energy changes by less than this, in hartree, and ...
@@ -40,6 +59,10 @@ pub struct ScfOptions {
     /// Other iterations only add the change of the density to the Fock matrix.
     pub full_rebuild_every: usize,
     pub thresholds: JkThresholds,
+    /// Approximates the Coulomb energy by density fitting with def2-universal-jfit, which changes
+    /// energies by less than 1e-4 hartree per atom with double-zeta basis sets, and by more with
+    /// STO-3G. It saves the most time without exact exchange. There are no gradients with it.
+    pub density_fitting: bool,
 }
 
 impl Default for ScfOptions {
@@ -52,6 +75,7 @@ impl Default for ScfOptions {
             overlap_cutoff: 1e-7,
             full_rebuild_every: 10,
             thresholds: JkThresholds::default(),
+            density_fitting: false,
         }
     }
 }
@@ -80,6 +104,8 @@ pub struct ScfResult {
     pub dropped_functions: usize,
     /// Expectation value of S².
     pub s_squared: f64,
+    /// Whether the Coulomb energy is approximate.
+    pub density_fitted: bool,
     pub warnings: Vec<String>,
 }
 
@@ -114,6 +140,15 @@ pub enum ScfError {
     },
     #[error("there is no functional named '{name}'; {hint}")]
     UnknownFunctional { name: String, hint: &'static str },
+    #[error(
+        "there is no orbital {index} of spin {spin}, counted from 0; the calculation has \
+         {available} of that spin"
+    )]
+    NoSuchOrbital {
+        spin: usize,
+        index: usize,
+        available: usize,
+    },
     #[error("{what}")]
     Unsupported { what: String },
     #[error(transparent)]

@@ -1,0 +1,23 @@
+[package]
+name = "meta-cli"
+description = "The metastudio command"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "metastudio"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+meta-basis.workspace = true
+meta-mol.workspace = true
+meta-scf.workspace = true
+rayon.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

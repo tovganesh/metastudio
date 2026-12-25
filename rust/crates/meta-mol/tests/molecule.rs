@@ -320,3 +320,69 @@ fn malformed_sdf_is_an_error() {
         }
     }
 }
+
+mod files {
+    use std::path::PathBuf;
+
+    use meta_mol::{MolError, read_file};
+
+    /// A file that is removed at the end of the test.
+    struct File(PathBuf);
+
+    impl File {
+        fn new(name: &str, text: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("metastudio-{}-{name}", std::process::id()));
+            std::fs::write(&path, text).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for File {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    const NITROGEN_XYZ: &str = "2\n\nN 0 0 0\nN 0 0 1.098\n";
+    const HYDROXIDE_SDF: &str = "\n\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 O   0  0\n    0.0000    0.0000    0.9640 H   0  0\n  1  2  1  0\nM  CHG  1   1  -1\nM  END\n";
+
+    #[test]
+    fn format_follows_the_name() {
+        let xyz = File::new("n2.XYZ", NITROGEN_XYZ);
+        let m = read_file(&xyz.0, None, 1).unwrap();
+        assert_eq!((m.atoms().len(), m.charge()), (2, 0));
+        assert_eq!(read_file(&xyz.0, Some(1), 2).unwrap().charge(), 1);
+        for name in ["oh.sdf", "oh.mol"] {
+            let sdf = File::new(name, HYDROXIDE_SDF);
+            let m = read_file(&sdf.0, None, 1).unwrap();
+            assert_eq!((m.charge(), m.bonds().len()), (-1, 1));
+        }
+    }
+
+    /// Also when the charge in the file would not go with the multiplicity.
+    #[test]
+    fn a_given_charge_replaces_the_one_in_the_file() {
+        let sdf = File::new("radical.sdf", HYDROXIDE_SDF);
+        let m = read_file(&sdf.0, Some(0), 2).unwrap();
+        assert_eq!((m.charge(), m.multiplicity(), m.bonds().len()), (0, 2, 1));
+        assert!(matches!(
+            read_file(&sdf.0, None, 2),
+            Err(MolError::BadMultiplicity { .. })
+        ));
+    }
+
+    #[test]
+    fn unusable_files() {
+        let missing = read_file("no/such/file.xyz".as_ref(), None, 1).unwrap_err();
+        assert!(missing.to_string().contains("file.xyz"), "{missing}");
+        let other = File::new("molecule.cif", "");
+        let error = read_file(&other.0, None, 1).unwrap_err().to_string();
+        assert!(error.contains(".xyz") && error.contains(".sdf"), "{error}");
+        let broken = File::new("broken.xyz", "2\n\nN 0 0 0\n");
+        assert!(matches!(
+            read_file(&broken.0, None, 1),
+            Err(MolError::Parse { .. })
+        ));
+    }
+}

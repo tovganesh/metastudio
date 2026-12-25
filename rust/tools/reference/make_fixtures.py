@@ -1,6 +1,6 @@
 """Compute the reference values in rust/fixtures with PySCF. See README.md.
 
-Usage: python make_fixtures.py {hf,dft,grids,functionals,lebedev,timing,speed}...
+Usage: python make_fixtures.py {hf,dft,ri,grids,functionals,lebedev,timing,speed}...
 """
 
 import json
@@ -345,6 +345,48 @@ def make_dft():
     write("dft.json", {"about": {"units": UNITS, "grid": note}, "cases": cases})
 
 
+# name, functional, basis set, Cartesian
+RI_CASES = [
+    ("H2O", "pbe", "def2-SVP", S),
+    ("C2H6", "pbe", "def2-SVP", S),
+    ("H2O", "pbe", "6-31G*", C),
+    ("OH", "b3lyp5", "6-31G*", C),
+]
+
+
+def ri_case(job):
+    """Coulomb by density fitting, exchange exact."""
+    name, functional, basis, cartesian = job
+    lib.num_threads(2)
+    _, atoms, charge, multiplicity, _, _ = next(c for c in CASES if c[0] == name)
+    atoms = [(s, tuple(round(float(x), 12) for x in p)) for s, p in atoms]
+    case = (name, atoms, charge, multiplicity, basis, cartesian)
+    mol = molecule(case)
+    exact = kohn_sham(mol, functional, (99, 590))
+    exact.kernel()
+    fitting = basis_for("def2-universal-jfit", [s for s, _ in atoms])
+    fitted = kohn_sham(mol, functional, (99, 590)).density_fit(auxbasis=fitting, only_dfj=True)
+    fitted.kernel()
+    assert exact.converged and fitted.converged, job
+    row = describe(case, mol) | {
+        "reference": "unrestricted" if mol.spin else "restricted",
+        "functional": functional,
+        "energy": round(float(fitted.e_tot), 11),
+        "exact_coulomb_energy": round(float(exact.e_tot), 11),
+        "gradient": [],
+    }
+    difference = row["energy"] - row["exact_coulomb_energy"]
+    print(f"{name:6} {functional:10} {row['energy']:.10f} {difference:.3e}", flush=True)
+    return row
+
+
+def make_ri():
+    with ProcessPoolExecutor(PROCESSES) as pool:
+        cases = list(pool.map(ri_case, RI_CASES))
+    note = "Coulomb fitted with def2-universal-jfit; 99 radial, 590 angular, not pruned"
+    write("ri.json", {"about": {"units": UNITS, "method": note}, "cases": cases})
+
+
 def make_grids():
     """Stores each grid, after checking that the stored form keeps the energies."""
     for name, atoms, multiplicity, table in [
@@ -517,6 +559,7 @@ def print_speed():
 COMMANDS = {
     "hf": make_hf,
     "dft": make_dft,
+    "ri": make_ri,
     "grids": make_grids,
     "functionals": make_functionals,
     "lebedev": make_lebedev,

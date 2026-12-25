@@ -7,6 +7,10 @@ use thiserror::Error;
 pub enum MolError {
     #[error("unknown element \"{0}\"; use a chemical symbol such as C or Cl")]
     UnknownElement(String),
+    #[error("cannot read {path}: {message}")]
+    Unreadable { path: String, message: String },
+    #[error("cannot tell the format of {path}; name the file .xyz, .sdf or .mol")]
+    UnknownFormat { path: String },
     #[error("line {line}: {message}")]
     Parse { line: usize, message: String },
     #[error(

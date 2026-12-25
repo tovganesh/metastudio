@@ -638,7 +638,7 @@ impl<'a> Worker<'a> {
                     }
                 };
                 self.engine
-                    .batch_between(bra, ket, Form::Plain, &quartets, sink);
+                    .batch_in_form(bra, ket, Form::Plain, &quartets, sink);
             }
         }
         self.quartets.clear();

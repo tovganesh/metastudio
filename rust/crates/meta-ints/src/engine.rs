@@ -163,12 +163,30 @@ impl EriEngine {
         quartets: &[(u32, u32)],
         sink: &mut dyn FnMut(usize, &[f64]),
     ) {
-        let form = Form::Normalized(pairs.kind());
-        self.batch_between(pairs, pairs, form, quartets, sink);
+        self.batch_between(pairs, pairs, quartets, sink);
     }
 
     /// Like [`batch`](Self::batch), with ab and cd from different lists.
-    pub(crate) fn batch_between(
+    ///
+    /// # Panics
+    /// If the quartets are of more than one class, or only one list is of Cartesian functions.
+    pub fn batch_between(
+        &mut self,
+        ab_pairs: &ShellPairs,
+        cd_pairs: &ShellPairs,
+        quartets: &[(u32, u32)],
+        sink: &mut dyn FnMut(usize, &[f64]),
+    ) {
+        assert_eq!(
+            ab_pairs.kind(),
+            cd_pairs.kind(),
+            "both lists must be Cartesian, or both spherical"
+        );
+        let form = Form::Normalized(ab_pairs.kind());
+        self.batch_in_form(ab_pairs, cd_pairs, form, quartets, sink);
+    }
+
+    pub(crate) fn batch_in_form(
         &mut self,
         ab_pairs: &ShellPairs,
         cd_pairs: &ShellPairs,

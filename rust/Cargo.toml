@@ -13,10 +13,13 @@ repository = "https://github.com/tovganesh/metastudio"
 meta-basis = { path = "crates/meta-basis" }
 meta-ints = { path = "crates/meta-ints" }
 meta-mol = { path = "crates/meta-mol" }
+meta-scf = { path = "crates/meta-scf" }
+clap = { version = "4.6", features = ["derive"] }
 faer = "0.24"
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 approx = "0.7"
 criterion = { version = "0.8", default-features = false }

@@ -13,6 +13,7 @@ meta-basis.workspace = true
 meta-ints.workspace = true
 meta-mol.workspace = true
 rayon.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

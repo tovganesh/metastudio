@@ -70,4 +70,32 @@ above. PySCF was not timed.
 | Gradient | 25.1 | 20.3 |
 | Energy, hartree | −1284.75981804 | −1276.98266423 |
 
+## Density-fitted Coulomb
+
+PBE/def2-SVP on the same molecule, 684 spherical functions, default grid, run directly on Windows
+with 20 threads. Whole calculations with `metastudio energy`, in seconds.
+
+| | Exact Coulomb | Density-fitted |
+|---|---|---|
+| Runs, in order | 167.7, 172.8 | 33.4, 36.6, 37.2 |
+| Iterations | 23 | 15 |
+| Energy, hartree | −1282.97211625 | −1282.97364111 |
+
+- Fitting changes the energy by 1.5e-3 hartree, 1.9e-5 for each atom.
+- Part of the gain is fewer iterations. With exact Coulomb the orbitals have converged after 15 as
+  well, but left-out integrals keep moving the energy by a few 1e-8 hartree, which is more than
+  the threshold of 1e-8, until a full rebuild agrees.
+
+## The speed gate again, with the finished engine
+
+As in the first two tables, α-tocopherol RHF/6-31G(d) with 8 threads in the same container. One
+run of each program, one right after the other.
+
+| | MeTA Studio | PySCF 2.15.1 | Ratio |
+|---|---|---|---|
+| One full build, median of 3 | 9.82 | 23.11 | 0.42 |
+| Whole SCF | 92.5 | 239.2 | 0.39 |
+| Gradient | 25.5 | 194.8 | 0.13 |
+| Energy, hartree | −1276.98266423 | −1276.98266424 | |
+
 To repeat the comparisons with PySCF, with Docker: `rust/tools/reference/speed.sh [runs] [threads] [threshold]`

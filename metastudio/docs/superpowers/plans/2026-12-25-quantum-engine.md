@@ -619,17 +619,17 @@ pub fn xc_matrix(b: &BasisSet, g: &Grid, f: Functional, densities: &[MatRef<f64>
 
 **Interfaces — Produces:** `dipole(m, b, r) -> [f64; 3]` (atomic units), `mulliken_charges(m, b, r) -> Vec<f64>`, `struct CubeGrid { origin: [f64; 3], step: [f64; 3], counts: [usize; 3] }` with `CubeGrid::around(m, spacing, margin)`, `enum Field { Orbital { spin: usize, index: usize }, Density, Potential }`, `evaluate_field(m, b, r, field, &CubeGrid) -> Result<Vec<f64>, ScfError>`, `write_cube(m, &CubeGrid, values, title) -> String`. `ScfError` gains `NoSuchOrbital { spin, index, available }`.
 
-- [ ] **Step 1: Write the failing tests:** water/STO-3G dipole 1.533998 D within 1e-4 (1 a.u. = 2.541746 D); charges −0.253146 and 0.126573 within 1e-5; charges sum to the molecular charge; the density cube of water integrates to 10 within 0.05 at 0.1 bohr spacing and 6 bohr margin, `#[ignore]`; the potential far from OH− tends to −1/r within 1% beyond 30 bohr along a direction perpendicular to the dipole; a missing orbital is refused; the cube header has the right atom count and steps.
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. **Step 5:** Commit: `add properties and cube files`.
+- [x] **Step 1: Write the failing tests:** water/STO-3G dipole 1.533998 D within 1e-4 (1 a.u. = 2.541746 D); charges −0.253146 and 0.126573 within 1e-5; charges sum to the molecular charge; the density cube of water integrates to 10 within 0.05 at 0.1 bohr spacing and 6 bohr margin, `#[ignore]`; the potential far from OH− tends to −1/r within 1% beyond 30 bohr along a direction perpendicular to the dipole; a missing orbital is refused; the cube header has the right atom count and steps.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. **Step 5:** Commit: `add properties and cube files`.
 
 ### Task 18: Density-fitted Coulomb
 
 **Files:** Create `rust/crates/meta-scf/src/ri.rs`; modify `scf.rs`, `method.rs`; tests in `tests/ri.rs`.
 
-**Interfaces — Produces:** `pub struct RiJ` with `new(b: &BasisSet, aux: &BasisSet) -> Result<Self, ScfError>` and `coulomb(&self, d: MatRef<f64>) -> Mat<f64>`; `ScfOptions` gains `density_fitting: bool`, default `false`. The auxiliary set is `def2-universal-jfit`. Two- and three-index integrals use `EriEngine` with an s shell of exponent 0 and coefficient 1, built through `from_shells`, as the partner. Gradients with fitting return `ScfError::Unsupported { what }` in this version **(my call)**.
+**Interfaces — Produces:** `pub struct RiJ` with `new(b: &BasisSet, aux: &BasisSet) -> Result<Self, ScfError>` and `coulomb(&self, d: MatRef<f64>) -> Mat<f64>`; `ScfOptions` gains `density_fitting: bool`, default `false`. The auxiliary set is `def2-universal-jfit`. Two- and three-index integrals use `EriEngine` with an s shell of exponent 0 and coefficient 1, built through `ShellPairs::single`, as the partner. Gradients with fitting return `ScfError::Unsupported { what }` in this version **(my call)**.
 
-- [ ] **Step 1: Write the failing tests:** water and C2H6 PBE/def2-SVP energies differ from exact Coulomb by less than 1e-4 hartree per atom and by more than 0; the result's `warnings` names the approximation; it is off by default; requesting a gradient with it returns `Unsupported`; the exponent-0 partner reproduces an `oracle` three-index value to 1e-12.
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. **Step 5:** Commit: `add optional density-fitted Coulomb`.
+- [x] **Step 1: Write the failing tests:** water and C2H6 PBE/def2-SVP energies differ from exact Coulomb by less than 1e-4 hartree per atom and by more than 0; the result's `warnings` names the approximation; it is off by default; requesting a gradient with it returns `Unsupported`; the exponent-0 partner reproduces an `oracle` three-index value to 1e-12.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. **Step 5:** Commit: `add optional density-fitted Coulomb`.
 
 ### Task 19: Engine, command line and Python
 
@@ -660,20 +660,20 @@ mol = ms.Molecule.from_file("water.xyz")
 r = ms.QM(method="hf", basis="6-31g*").gradient(mol)      # r.energy, r.gradient (NumPy, hartree/bohr), r.record (dict)
 ```
 
-- [ ] **Step 1: Write the failing tests:** `QmEngine` through `&dyn EnergyModel` returns the water table's energy and gradient; every `RunRecord` field survives a JSON round trip; the command line prints −75.97474826 for water RHF/6-31G* and exits 0; an unreadable file, unknown basis, plain `b3lyp` and unconverged SCF (`--max-iter 2`) each exit 1 with a one-line message on stderr and no energy on stdout; Python gives the same energy to 1e-9, raises `metastudio.CalculationError` on failure, and releases the GIL while running.
-- [ ] **Step 2:** Run `cargo test --workspace --release`, then `maturin develop --release && pytest` in `meta-py`. Expected: FAIL.
-- [ ] **Step 3:** Implement. **Step 4:** Expected: pass. Add the Python test to CI on all three platforms.
-- [ ] **Step 5:** Commit: `add command line and Python package`.
+- [x] **Step 1: Write the failing tests:** `QmEngine` through `&dyn EnergyModel` returns the water table's energy and gradient; every `RunRecord` field survives a JSON round trip; the command line prints −75.97474826 for water RHF/6-31G* and exits 0; an unreadable file, unknown basis, plain `b3lyp` and unconverged SCF (`--max-iter 2`) each exit 1 with a one-line message on stderr and no energy on stdout; Python gives the same energy to 1e-9, raises `metastudio.CalculationError` on failure, and releases the GIL while running.
+- [x] **Step 2:** Run `cargo test --workspace --release`, then `python -m pip install ./crates/meta-py pytest && python -m pytest crates/meta-py/tests`. Expected: FAIL.
+- [x] **Step 3:** Implement. **Step 4:** Expected: pass. Add the Python test to CI on all three platforms.
+- [x] **Step 5:** Commit: `add command line and Python package`.
 
 ### Task 20: Acceptance and documentation
 
 **Files:** Create `rust/README.md`, `rust/crates/meta-scf/tests/acceptance.rs` (`#[ignore]`); modify the root `README.md` and `rust/BENCHMARKS.md`.
 
-- [ ] **Step 1:** Write `acceptance.rs`, one test per row of spec section 5.6, using the fixtures. It adds no new physics; it proves the table in one command.
-- [ ] **Step 2:** Run `cargo test --release` and `cargo test --release -- --ignored` as two jobs, one after the other so they do not compete for cores. Expected: all pass. Record how long the everyday suite takes. If it is over 90 seconds, move the slowest tests to the ignored group.
-- [ ] **Step 3:** Re-run the speed gate and record it.
-- [ ] **Step 4:** Write `rust/README.md`: build, use, supported methods, accuracy and speed figures as measured, and known limits. In the root `README.md`, add a short section: the Java code is the historical version described in the 2009 paper (https://doi.org/10.1002/jcc.21088) and is kept permanently; `rust/` is the current version. Change nothing else there.
-- [ ] **Step 5:** Commit: `document the engine`. Open **PR 6**.
+- [x] **Step 1:** Write `acceptance.rs`, one test per row of spec section 5.6, using the fixtures. It adds no new physics; it proves the table in one command.
+- [x] **Step 2:** Run `cargo test --release` and `cargo test --release -- --ignored` as two jobs, one after the other so they do not compete for cores. Expected: all pass. Record how long the everyday suite takes. If it is over 90 seconds, move the slowest tests to the ignored group.
+- [x] **Step 3:** Re-run the speed gate and record it.
+- [x] **Step 4:** Write `rust/README.md`: build, use, supported methods, accuracy and speed figures as measured, and known limits. In the root `README.md`, add a short section: the Java code is the historical version described in the 2009 paper (https://doi.org/10.1002/jcc.21088) and is kept permanently; `rust/` is the current version. Change nothing else there.
+- [x] **Step 5:** Commit: `document the engine`. Open **PR 6**.
 
 ---
 

@@ -127,7 +127,7 @@ pub fn dft_fixtures() -> Vec<Case> {
     cases("dft.json")
 }
 
-fn cases(file: &str) -> Vec<Case> {
+pub fn cases(file: &str) -> Vec<Case> {
     let data = fixture(file);
     let cases = data["cases"].as_array().unwrap().iter();
     cases
