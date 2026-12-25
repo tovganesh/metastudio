@@ -5,6 +5,7 @@ use faer::Mat;
 use meta_basis::AngularKind::{self, Cartesian, Spherical};
 use meta_basis::{Shell, n_cart, n_sph};
 use meta_ints::oracle;
+use meta_mol::{Atom, Element, Molecule};
 
 /// A small fixed sequence of numbers from 0 to 1.
 pub struct Random(pub u64);
@@ -63,4 +64,17 @@ pub fn size(l: u8, kind: AngularKind) -> usize {
         Cartesian => n_cart(l),
         Spherical => n_sph(l),
     }
+}
+
+pub fn water() -> Molecule {
+    let atom = |symbol, position| Atom {
+        element: Element::from_symbol(symbol).unwrap(),
+        position,
+    };
+    let atoms = vec![
+        atom("O", [0.0, -0.143225816552, 0.0]),
+        atom("H", [1.638036840407, 1.136548822547, 0.0]),
+        atom("H", [-1.638036840407, 1.136548822547, 0.0]),
+    ];
+    Molecule::new(atoms, 0, 1).unwrap()
 }

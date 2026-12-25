@@ -6,7 +6,7 @@
 //! product of one-dimensional ones, which have short recurrences.
 
 use std::f64::consts::PI;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use crate::engine::{Class, Primitive, Scratch, cartesian_powers};
 use crate::simd::{LANES, Lanes, Vector};
@@ -22,16 +22,86 @@ const GRID: usize = 48;
 
 type Roots = [f64; MAX_ROOTS];
 
-/// Points x and weights w with Σ w xᵐ = F_m(t) for m < 2n.
-fn roots(n: usize, t: f64) -> (Roots, Roots) {
-    if t >= HERMITE_FROM {
-        let (mut x, mut w) = HERMITE[n - 1];
-        for i in 0..n {
-            x[i] /= t;
-            w[i] /= t.sqrt();
+/// Points x and weights w with Σ w xᵐ = F_m(t) for m < 2n, where n is `N`.
+///
+/// Computing them takes microseconds, so below [`HERMITE_FROM`] they come from polynomials in t,
+/// one for each unit of t, fitted to computed points on first use.
+#[inline(always)]
+fn roots<const N: usize>(t: f64) -> ([f64; N], [f64; N]) {
+    let (mut x, mut w) = ([0.0; N], [0.0; N]);
+    if t < HERMITE_FROM {
+        let interval = t as usize;
+        let u = 2.0 * (t - interval as f64) - 1.0;
+        let table = FITS[N - 1].get_or_init(|| fit(N));
+        let size = 2 * N;
+        let terms = &table[interval * TERMS * size..(interval + 1) * TERMS * size];
+        for term in terms.chunks_exact(size) {
+            for i in 0..N {
+                x[i] = x[i] * u + term[i];
+                w[i] = w[i] * u + term[N + i];
+            }
         }
-        return (x, w);
+    } else {
+        let (points, weights) = &HERMITE[N - 1];
+        let scale = 1.0 / t.sqrt();
+        for i in 0..N {
+            x[i] = points[i] / t;
+            w[i] = weights[i] * scale;
+        }
     }
+    (x, w)
+}
+
+/// Coefficients of each polynomial in [`roots`].
+const TERMS: usize = 12;
+
+/// For each n: interval, power from the highest down, then n points and n weights.
+static FITS: [OnceLock<Vec<f64>>; MAX_ROOTS] = [const { OnceLock::new() }; MAX_ROOTS];
+
+/// Interpolates points and weights at Chebyshev points of each interval.
+fn fit(n: usize) -> Vec<f64> {
+    let angle = |j: usize| PI * (j as f64 + 0.5) / TERMS as f64;
+    // chebyshev[k] holds the coefficients of T_k, lowest power first.
+    let mut chebyshev = [[0.0; TERMS]; TERMS];
+    chebyshev[0][0] = 1.0;
+    chebyshev[1][1] = 1.0;
+    for k in 2..TERMS {
+        for i in 0..TERMS {
+            let raised = if i > 0 {
+                2.0 * chebyshev[k - 1][i - 1]
+            } else {
+                0.0
+            };
+            chebyshev[k][i] = raised - chebyshev[k - 2][i];
+        }
+    }
+    let mut table = Vec::new();
+    for interval in 0..HERMITE_FROM as usize {
+        let samples: Vec<Vec<f64>> = (0..TERMS)
+            .map(|j| {
+                let (x, w) = compute_roots(n, interval as f64 + 0.5 + 0.5 * angle(j).cos());
+                [&x[..n], &w[..n]].concat()
+            })
+            .collect();
+        for power in (0..TERMS).rev() {
+            for i in 0..2 * n {
+                let mut coefficient = 0.0;
+                for k in power..TERMS {
+                    let sum: f64 = (0..TERMS)
+                        .map(|j| samples[j][i] * (k as f64 * angle(j)).cos())
+                        .sum();
+                    let share = if k == 0 { 1.0 } else { 2.0 } / TERMS as f64;
+                    coefficient += share * sum * chebyshev[k][power];
+                }
+                table.push(coefficient);
+            }
+        }
+    }
+    table
+}
+
+/// The points and weights for t below [`HERMITE_FROM`], points in ascending order.
+fn compute_roots(n: usize, t: f64) -> (Roots, Roots) {
     // Recurrence coefficients of the polynomials orthogonal on the grid, by Stieltjes' procedure.
     let grid = &*LEGENDRE;
     let weight = grid.map(|(u, w)| w * (-t * u * u).exp());
@@ -64,8 +134,15 @@ fn roots(n: usize, t: f64) -> (Roots, Roots) {
             current[i] = next;
         }
     }
-    let first = diagonalize(&mut diagonal[..n], &mut off[..n]);
-    (diagonal, first.map(|z| total * z * z))
+    let first: Roots = diagonalize(&mut diagonal[..n], &mut off[..n]);
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| diagonal[i].total_cmp(&diagonal[j]));
+    let (mut x, mut w) = ([0.0; MAX_ROOTS], [0.0; MAX_ROOTS]);
+    for (slot, i) in order.into_iter().enumerate() {
+        x[slot] = diagonal[i];
+        w[slot] = total * first[i] * first[i];
+    }
+    (x, w)
 }
 
 /// Eigenvalues of a symmetric tridiagonal matrix, left in `d`, and the first component of each
@@ -185,7 +262,7 @@ fn add_with_roots<V: Vector, const R: usize>(
     t.store(&mut arguments);
     let (mut x, mut w) = ([Lanes::default(); R], [Lanes::default(); R]);
     for lane in 0..LANES {
-        let (points, weights) = roots(R, arguments.0[lane]);
+        let (points, weights) = roots::<R>(arguments.0[lane]);
         for r in 0..R {
             x[r].0[lane] = points[r];
             w[r].0[lane] = weights[r];
@@ -209,17 +286,10 @@ fn add_with_roots<V: Vector, const R: usize>(
     }
     for axis in 0..3 {
         let line = &mut lines[axis].as_chunks_mut::<R>().0[..bra_size * ket_size];
-        let shift = |from: V, to_w: V| {
-            let mut shift = [from; R];
-            for r in 0..R {
-                shift[r] = V::load(&x[r]).mul_add(to_w, from);
-            }
-            shift
-        };
-        let to_a = shift(primitive.pa[axis], primitive.wp[axis]);
-        let to_b = shift(primitive.pb[axis], primitive.wp[axis]);
-        let to_c = shift(primitive.qc[axis], primitive.wq[axis]);
-        let to_d = shift(primitive.qd[axis], primitive.wq[axis]);
+        let to_a = shift(&x, primitive.pa[axis], primitive.wp[axis]);
+        let to_b = shift(&x, primitive.pb[axis], primitive.wp[axis]);
+        let to_c = shift(&x, primitive.qc[axis], primitive.wq[axis]);
+        let to_d = shift(&x, primitive.qd[axis], primitive.wq[axis]);
         // One coordinate carries the weight and the prefactor.
         for r in 0..R {
             let start = if axis == 2 {
@@ -254,7 +324,15 @@ fn add_with_roots<V: Vector, const R: usize>(
                         for r in 0..R {
                             value[r] = center[r] * V::load(&line[from][r]);
                         }
-                        let mut add = |(power, step): (usize, usize), factor: &[V; R]| {
+                        let coupled = [
+                            (others[0], same),
+                            (others[1], same),
+                            ((a, a_step), &half_pq),
+                            ((b, b_step), &half_pq),
+                        ];
+                        // The bra and the ket only couple when a power of the ket is raised.
+                        let count = if c + d > 0 { 4 } else { 2 };
+                        for &((power, step), factor) in &coupled[..count] {
                             if power > 0 {
                                 let power = V::splat(power as f64);
                                 for r in 0..R {
@@ -262,12 +340,6 @@ fn add_with_roots<V: Vector, const R: usize>(
                                     value[r] = (power * factor[r]).mul_add(lower, value[r]);
                                 }
                             }
-                        };
-                        add(others[0], same);
-                        add(others[1], same);
-                        if c + d > 0 {
-                            add((a, a_step), &half_pq);
-                            add((b, b_step), &half_pq);
                         }
                         for r in 0..R {
                             value[r].store(&mut line[here][r]);
@@ -295,6 +367,16 @@ fn add_with_roots<V: Vector, const R: usize>(
     }
 }
 
+/// Distance from a center, `from`, plus x times that to the common center, `to_w`.
+#[inline(always)]
+fn shift<V: Vector, const R: usize>(x: &[Lanes; R], from: V, to_w: V) -> [V; R] {
+    let mut shift = [from; R];
+    for r in 0..R {
+        shift[r] = V::load(&x[r]).mul_add(to_w, from);
+    }
+    shift
+}
+
 /// For every pair of Cartesian functions, the place of its powers of x, y and z among the
 /// (first power, second power) pairs.
 fn component_pairs(first: usize, second: usize) -> &'static [[usize; 3]] {
@@ -320,23 +402,38 @@ fn component_pairs(first: usize, second: usize) -> &'static [[usize; 3]] {
 
 #[cfg(test)]
 mod tests {
-    use approx::assert_relative_eq;
-
     use super::*;
     use crate::boys;
 
+    /// Largest relative error of the moments that an N-point rule must reproduce.
+    fn error<const N: usize>(t: f64) -> f64 {
+        let mut exact = [0.0; 2 * MAX_ROOTS];
+        boys(2 * MAX_ROOTS - 1, t, &mut exact);
+        let (x, w) = roots::<N>(t);
+        let errors = (0..2 * N).map(|m| {
+            let sum: f64 = (0..N).map(|i| w[i] * x[i].powi(m as i32)).sum();
+            (sum / exact[m] - 1.0).abs()
+        });
+        errors.fold(0.0, f64::max)
+    }
+
     #[test]
     fn rys_moments() {
-        for t in [0.0, 1e-8, 0.5, 20.0, 79.9, 80.1, 1000.0] {
-            let mut exact = [0.0; 2 * MAX_ROOTS];
-            boys(2 * MAX_ROOTS - 1, t, &mut exact);
-            for n in 1..=MAX_ROOTS {
-                let (x, w) = roots(n, t);
-                for m in 0..2 * n {
-                    let sum: f64 = (0..n).map(|i| w[i] * x[i].powi(m as i32)).sum();
-                    assert_relative_eq!(sum, exact[m], max_relative = 2e-13);
-                }
-            }
+        let special = [0.0, 1e-8, 0.5, 20.0, 79.9, 80.1, 1000.0];
+        let sweep = (0..900).map(|i| 0.0937 * f64::from(i));
+        for t in sweep.chain(special) {
+            let errors = [
+                error::<1>(t),
+                error::<2>(t),
+                error::<3>(t),
+                error::<4>(t),
+                error::<5>(t),
+                error::<6>(t),
+                error::<7>(t),
+                error::<8>(t),
+                error::<9>(t),
+            ];
+            assert!(errors.iter().all(|e| *e <= 2e-13), "t = {t}: {errors:?}");
         }
     }
 }

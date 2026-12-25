@@ -4,7 +4,7 @@ mod common;
 
 use std::collections::HashMap;
 
-use common::{Random, size};
+use common::{Random, size, water};
 use meta_basis::AngularKind::{self, Cartesian, Spherical};
 use meta_basis::{BasisSet, Shell};
 use meta_ints::{EriEngine, ShellPairs, SimdLevel, oracle, simd_level};
@@ -147,6 +147,37 @@ fn every_class_matches_oracle() {
     let mut random = Random(13);
     for class in classes(4) {
         check_against_oracle(&random_quartets(&mut random, class, 2), |e| e);
+    }
+}
+
+#[test]
+fn water_in_a_real_basis() {
+    // Every quartet of a molecule, batched by class the way a Fock build does it.
+    let basis = BasisSet::load("6-31G*", &water(), Some(Spherical)).unwrap();
+    let pairs = ShellPairs::new(&basis, CUTOFF);
+    assert_eq!(
+        pairs.len(),
+        basis.shells().len() * (basis.shells().len() + 1) / 2
+    );
+    let shell = |i: usize| &basis.shells()[i];
+    let mut batches: HashMap<Class, Vec<(u32, u32)>> = HashMap::new();
+    for i in 0..pairs.len() {
+        for j in 0..=i {
+            let ((a, b), (c, d)) = (pairs.pair(i), pairs.pair(j));
+            let class = [a, b, c, d].map(|i| shell(i).l);
+            let batch = batches.entry(class).or_default();
+            batch.push((i as u32, j as u32));
+        }
+    }
+    let mut engine = EriEngine::new(&basis);
+    for (class, quartets) in batches {
+        engine.batch(&pairs, &quartets, &mut |index, block| {
+            let (ab, cd) = quartets[index];
+            let ((a, b), (c, d)) = (pairs.pair(ab as usize), pairs.pair(cd as usize));
+            let expected = oracle::eri(shell(a), shell(b), shell(c), shell(d), Spherical);
+            let error = error(block, &expected);
+            assert!(error <= 1e-12, "{class:?}: {error:e}");
+        });
     }
 }
 

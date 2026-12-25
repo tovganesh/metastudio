@@ -3,25 +3,12 @@
 mod common;
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
-use common::{Random, size};
+use common::{Random, size, water};
 use faer::Mat;
 use meta_basis::AngularKind::{Cartesian, Spherical};
 use meta_basis::{BasisSet, Shell, cart_scale, n_cart};
 use meta_ints::{dipole, kinetic, nuclear, oracle, overlap, potential_at};
-use meta_mol::{Atom, Element, Molecule};
-
-fn water() -> Molecule {
-    let atom = |symbol, position| Atom {
-        element: Element::from_symbol(symbol).unwrap(),
-        position,
-    };
-    let atoms = vec![
-        atom("O", [0.0, -0.143225816552, 0.0]),
-        atom("H", [1.638036840407, 1.136548822547, 0.0]),
-        atom("H", [-1.638036840407, 1.136548822547, 0.0]),
-    ];
-    Molecule::new(atoms, 0, 1).unwrap()
-}
+use meta_mol::Molecule;
 
 fn charges(molecule: &Molecule) -> Vec<(f64, [f64; 3])> {
     let atoms = molecule.atoms().iter();

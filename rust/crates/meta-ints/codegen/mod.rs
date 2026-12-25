@@ -41,17 +41,36 @@ fn name([a, b, c, d]: [usize; 4]) -> String {
     format!("kernel_{a}{b}{c}{d}")
 }
 
-/// Functions from a class to its kernel.
+/// Name of a kernel's function for each instruction set, its register, and its attributes.
+const LEVELS: [(&str, &str, &str); 3] = [
+    ("portable", "f64", ""),
+    (
+        "avx2",
+        "Avx2",
+        "#[cfg(target_arch = \"x86_64\")] #[target_feature(enable = \"avx2,fma\")]",
+    ),
+    (
+        "neon",
+        "Pair",
+        "#[cfg(target_arch = \"aarch64\")] #[target_feature(enable = \"neon\")]",
+    ),
+];
+
+/// For each instruction set, a function from a class to its kernel.
 fn lookup(text: &mut String, classes: &[[usize; 4]]) {
-    writeln!(
-        text,
-        "pub(crate) fn portable(l: [usize; 4]) -> Option<Kernel> {{ match l {{"
-    )
-    .unwrap();
-    for &class in classes {
-        writeln!(text, "{class:?} => Some({}::portable),", name(class)).unwrap();
+    for (level, _, attributes) in LEVELS {
+        // Only the kernels themselves need the instructions.
+        let condition = attributes.split_inclusive(']').next().unwrap_or("");
+        writeln!(
+            text,
+            "{condition} pub(crate) fn {level}(l: [usize; 4]) -> Option<Kernel> {{ match l {{"
+        )
+        .unwrap();
+        for &class in classes {
+            writeln!(text, "{class:?} => Some({}::{level}),", name(class)).unwrap();
+        }
+        writeln!(text, "_ => None }} }}").unwrap();
     }
-    writeln!(text, "_ => None }} }}").unwrap();
 }
 
 /// One module with the kernel of a class.
@@ -85,14 +104,18 @@ fn kernel(text: &mut String, class: [usize; 4]) {
 use super::*;
 #[inline(always)]
 fn lanes<R: Register>(x: &Primitive<Lanes>, g: &[Lanes], out: &mut [Lanes; {size}], lane: usize) {{
-let load = |from: &Lanes| R::load_from(from, lane);
-let [pax, pay, paz] = x.pa.each_ref().map(load);
-let [qcx, qcy, qcz] = x.qc.each_ref().map(load);
-let [wpx, wpy, wpz] = x.wp.each_ref().map(load);
-let [wqx, wqy, wqz] = x.wq.each_ref().map(load);
-let (half_p, half_q, half_pq) = (load(&x.half_p), load(&x.half_q), load(&x.half_pq));
-let (rho_p, rho_q) = (load(&x.rho_p), load(&x.rho_q));
-let g: [R; {total} + 1] = std::array::from_fn(|m| load(&g[m]));
+let [pax, pay, paz] = xyz!(k => R::load_from(&x.pa[k], lane));
+let [qcx, qcy, qcz] = xyz!(k => R::load_from(&x.qc[k], lane));
+let [wpx, wpy, wpz] = xyz!(k => R::load_from(&x.wp[k], lane));
+let [wqx, wqy, wqz] = xyz!(k => R::load_from(&x.wq[k], lane));
+let half_p = R::load_from(&x.half_p, lane);
+let half_q = R::load_from(&x.half_q, lane);
+let half_pq = R::load_from(&x.half_pq, lane);
+let rho_p = R::load_from(&x.rho_p, lane);
+let rho_q = R::load_from(&x.rho_q, lane);
+let mut start = [R::splat(0.0); {total} + 1];
+for m in 0..={total} {{ start[m] = R::load_from(&g[m], lane); }}
+let g = start;
 {body}}}
 #[inline(always)]
 fn kernel<R: Register>(x: &Primitive<Lanes>, g: &[Lanes], out: &mut [Lanes]) {{
@@ -101,14 +124,20 @@ for lane in (0..LANES).step_by(R::WIDTH) {{
 lanes::<R>(x, g, out, lane);
 }}
 }}
-pub(super) unsafe fn portable(x: &Primitive<Lanes>, g: &[Lanes], out: &mut [Lanes]) {{
-kernel::<f64>(x, g, out)
-}}
-}}
 ",
         name(class)
     )
     .unwrap();
+    for (level, register, attributes) in LEVELS {
+        writeln!(
+            text,
+            "{attributes} pub(super) unsafe fn {level}(x: &Primitive<Lanes>, g: &[Lanes], out: &mut [Lanes]) {{
+kernel::<{register}>(x, g, out)
+}}"
+        )
+        .unwrap();
+    }
+    writeln!(text, "}}").unwrap();
 }
 
 /// Writes each intermediate once, just before it is first needed.

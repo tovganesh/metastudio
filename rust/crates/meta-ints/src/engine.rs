@@ -8,7 +8,7 @@ use crate::boys::{MAX_ORDER, boys_lanes};
 use crate::hgp::{Kernel, MAX_TOTAL};
 use crate::pair::{PrimitivePair, ShellPairs};
 use crate::rys::{self, MAX_ROOTS};
-use crate::simd::{LANES, Lanes, Portable, SimdLevel, Vector, simd_level};
+use crate::simd::{LANES, Lanes, Portable, SimdLevel, Vector, simd_level, xyz};
 
 const L: usize = MAX_L as usize;
 
@@ -17,7 +17,8 @@ pub struct EriEngine {
     level: SimdLevel,
     rys_only: bool,
     scratch: Scratch,
-    values: Vec<f64>,
+    /// The integrals of each quartet in a batch.
+    values: [Vec<f64>; LANES],
 }
 
 /// Memory reused from batch to batch.
@@ -87,12 +88,12 @@ impl<V: Vector> Primitive<V> {
             lanes
         }
         Primitive {
-            pa: self.pa.map(store),
-            pb: self.pb.map(store),
-            qc: self.qc.map(store),
-            qd: self.qd.map(store),
-            wp: self.wp.map(store),
-            wq: self.wq.map(store),
+            pa: xyz!(k => store(self.pa[k])),
+            pb: xyz!(k => store(self.pb[k])),
+            qc: xyz!(k => store(self.qc[k])),
+            qd: xyz!(k => store(self.qd[k])),
+            wp: xyz!(k => store(self.wp[k])),
+            wq: xyz!(k => store(self.wq[k])),
             half_p: store(self.half_p),
             half_q: store(self.half_q),
             half_pq: store(self.half_pq),
@@ -116,7 +117,7 @@ impl EriEngine {
             level: simd_level(),
             rys_only: false,
             scratch: Scratch::default(),
-            values: Vec::new(),
+            values: Default::default(),
         }
     }
 
@@ -168,8 +169,10 @@ impl EriEngine {
             l: [first.0, first.1, second.0, second.1].map(usize::from),
         };
         let size = |l: (u8, u8)| n_functions(l.0, pairs.kind()) * n_functions(l.1, pairs.kind());
-        let (bra_size, ket_size) = (size(bra), size(ket));
-        self.values.resize(bra_size * ket_size, 0.0);
+        let (first_size, second_size) = (size(first), size(second));
+        for values in &mut self.values {
+            values.resize(first_size * second_size, 0.0);
+        }
 
         for (n, chunk) in quartets.chunks(LANES).enumerate() {
             // A last batch that is not full repeats its last quartet.
@@ -185,47 +188,73 @@ impl EriEngine {
                 rys_only: self.rys_only,
             };
             self.run(&job);
-            for lane in 0..chunk.len() {
-                // The integrals come out with the ket first.
-                let block = &self.scratch.block;
-                if swap {
-                    for (value, lanes) in self.values.iter_mut().zip(block) {
-                        *value = lanes.0[lane];
-                    }
-                } else {
-                    for (i, row) in self.values.chunks_mut(ket_size).enumerate() {
-                        for (value, lanes) in
-                            row.iter_mut().zip(block[i..].iter().step_by(bra_size))
-                        {
-                            *value = lanes.0[lane];
-                        }
-                    }
+            // They come out with the ket first, and with the four quartets side by side.
+            let [first, second, third, fourth] = &mut self.values;
+            for (j, row) in self.scratch.block.chunks(first_size).enumerate() {
+                for (i, lanes) in row.iter().enumerate() {
+                    let place = if swap {
+                        j * first_size + i
+                    } else {
+                        i * second_size + j
+                    };
+                    first[place] = lanes.0[0];
+                    second[place] = lanes.0[1];
+                    third[place] = lanes.0[2];
+                    fourth[place] = lanes.0[3];
                 }
-                sink(n * LANES + lane, &self.values);
+            }
+            for (lane, values) in self.values[..chunk.len()].iter().enumerate() {
+                sink(n * LANES + lane, values);
             }
         }
     }
 
+    /// Computes four quartets. The result is in `scratch.block`, ket by bra.
     fn run(&mut self, job: &Job) {
+        let scratch = &mut self.scratch;
+        gather(job.pairs, &job.bra, &mut scratch.bra);
+        gather(job.pairs, &job.ket, &mut scratch.ket);
         match self.level {
-            SimdLevel::Portable => compute::<Portable>(job, &mut self.scratch),
-            _ => compute::<Portable>(job, &mut self.scratch),
+            SimdLevel::Portable => portable::compute(job, scratch),
+            // SAFETY: both ways to set the level check that the computer has it.
+            #[cfg(target_arch = "x86_64")]
+            SimdLevel::Avx2 => unsafe { avx2::compute(job, scratch) },
+            #[cfg(target_arch = "aarch64")]
+            SimdLevel::Neon => unsafe { neon::compute(job, scratch) },
+            #[allow(unreachable_patterns)]
+            level => unreachable!("{level:?} is not available here"),
         }
     }
 }
 
-/// Computes four quartets. The result is in `scratch.block`, ket by bra.
-#[inline(always)]
-fn compute<V: Vector>(job: &Job, scratch: &mut Scratch) {
-    let class = &job.class;
-    gather(job.pairs, &job.bra, &mut scratch.bra);
-    gather(job.pairs, &job.ket, &mut scratch.ket);
+/// Compiles both methods for one instruction set, as separate functions: Rys quadrature needs
+/// much more stack, which would slow down the light classes.
+macro_rules! instruction_set {
+    ($name:ident, $vector:ty, $(#[$attribute:meta])* $($safety:ident)?) => {
+        mod $name {
+            use super::*;
 
-    match V::kernel(class.l) {
-        Some(kernel) if !job.rys_only => hgp::<V>(job, kernel, scratch),
-        _ => rys::<V>(job, scratch),
-    }
+            $(#[$attribute])*
+            pub(super) $($safety)? fn compute(job: &Job, scratch: &mut Scratch) {
+                match <$vector>::kernel(job.class.l) {
+                    Some(kernel) if !job.rys_only => hgp::<$vector>(job, kernel, scratch),
+                    _ => quadrature(job, scratch),
+                }
+            }
+
+            #[inline(never)]
+            $(#[$attribute])*
+            fn quadrature(job: &Job, scratch: &mut Scratch) {
+                super::rys::<$vector>(job, scratch);
+            }
+        }
+    };
 }
+instruction_set!(portable, Portable,);
+#[cfg(target_arch = "x86_64")]
+instruction_set!(avx2, crate::simd::x86::Avx2, #[target_feature(enable = "avx2,fma")] unsafe);
+#[cfg(target_arch = "aarch64")]
+instruction_set!(neon, crate::simd::arm::Neon, #[target_feature(enable = "neon")] unsafe);
 
 /// Generated kernels: (e0|f0) summed over primitives, then powers moved to B and D.
 #[inline(always)]
@@ -321,7 +350,8 @@ fn gather(pairs: &ShellPairs, lanes: &[u32; LANES], into: &mut Vec<PrimitiveLane
 #[inline(always)]
 fn separation<V: Vector>(pairs: &ShellPairs, lanes: &[u32; LANES]) -> [V; 3] {
     let distances = lanes.map(|i| pairs.get(i).ab);
-    [0, 1, 2].map(|k| V::load(&Lanes(distances.map(|ab| ab[k]))))
+    let by_axis = [0, 1, 2].map(|k| Lanes(distances.map(|ab| ab[k])));
+    xyz!(k => V::load(&by_axis[k]))
 }
 
 /// Turns rows (e0| with e from la to la + lb into (ab|, by (a,b+1| = (a+1,b| + (A-B) (a,b|.
@@ -403,17 +433,17 @@ fn combine<V: Vector>(bra: &PrimitiveLanes, ket: &PrimitiveLanes) -> (Primitive<
     let (one, half, zero) = (V::splat(1.0), V::splat(0.5), V::splat(0.0));
     let inverse = one / (p + q);
     let (rho_p, rho_q) = (q * inverse, p * inverse);
-    let pq = [0, 1, 2].map(|k| V::load(&bra.center[k]) - V::load(&ket.center[k]));
+    let pq = xyz!(k => V::load(&bra.center[k]) - V::load(&ket.center[k]));
     let distance_squared = pq[0].mul_add(pq[0], pq[1].mul_add(pq[1], pq[2] * pq[2]));
     let t = p * rho_p * distance_squared;
     let prefactor = V::load(&bra.factor) * V::load(&ket.factor) * inverse.sqrt();
     let primitive = Primitive {
-        pa: [0, 1, 2].map(|k| V::load(&bra.pa[k])),
-        pb: [0, 1, 2].map(|k| V::load(&bra.pb[k])),
-        qc: [0, 1, 2].map(|k| V::load(&ket.pa[k])),
-        qd: [0, 1, 2].map(|k| V::load(&ket.pb[k])),
-        wp: pq.map(|x| zero - rho_p * x),
-        wq: pq.map(|x| rho_q * x),
+        pa: xyz!(k => V::load(&bra.pa[k])),
+        pb: xyz!(k => V::load(&bra.pb[k])),
+        qc: xyz!(k => V::load(&ket.pa[k])),
+        qd: xyz!(k => V::load(&ket.pb[k])),
+        wp: xyz!(k => zero - rho_p * pq[k]),
+        wq: xyz!(k => rho_q * pq[k]),
         half_p: half / p,
         half_q: half / q,
         half_pq: half * inverse,

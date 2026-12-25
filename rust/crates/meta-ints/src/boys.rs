@@ -52,7 +52,7 @@ pub fn boys_lanes<const N: usize>(m_max: usize, t: &[f64; N], out: &mut [[f64; N
     );
     debug_assert!(t.iter().all(|&t| t >= 0.0), "negative argument in {t:?}");
     let out = &mut out[..=m_max];
-    let exp = t.map(|t| (-t).exp());
+    let exp = exp_negative(t);
 
     if t.iter().all(|&t| t < SWITCH) {
         downward(t, &exp, out);
@@ -101,8 +101,11 @@ fn downward<const N: usize>(t: &[f64; N], exp: &[f64; N], out: &mut [[f64; N]]) 
 /// Upward recursion, F_{m+1} = ((2m+1) F_m - e^{-T}) / 2T, for T above the switch.
 #[inline(always)]
 fn upward<const N: usize>(t: &[f64; N], exp: &[f64; N], out: &mut [[f64; N]]) {
-    let half_inverse = t.map(|t| 0.5 / t);
-    out[0] = half_inverse.map(|h| (0.5 * PI * h).sqrt());
+    let mut half_inverse = [0.0; N];
+    for lane in 0..N {
+        half_inverse[lane] = 0.5 / t[lane];
+        out[0][lane] = (0.5 * PI * half_inverse[lane]).sqrt();
+    }
     for m in 0..out.len() - 1 {
         let factor = (2 * m + 1) as f64;
         for lane in 0..N {
@@ -110,6 +113,44 @@ fn upward<const N: usize>(t: &[f64; N], exp: &[f64; N], out: &mut [[f64; N]]) {
         }
     }
 }
+
+/// e^{-t} for t ≥ 0, without a library call, so that the lanes are computed together.
+///
+/// e^{-t} = 2ᵏ eʳ with |r| ≤ ½ ln 2, and eʳ from its Taylor series. From t = 700 on the result
+/// stays at e^{-700}, about 1e-304.
+#[inline(always)]
+fn exp_negative<const N: usize>(t: &[f64; N]) -> [f64; N] {
+    // Adding this leaves the nearest whole number in the lowest bits.
+    const ROUND: f64 = 6_755_399_441_055_744.0; // 1.5 · 2⁵²
+    // ln 2 in two parts; the first has zeros at the end, so that k times it is exact.
+    const LN_2_HIGH: f64 = 0.693_147_180_369_123_8;
+    const LN_2_LOW: f64 = 1.908_214_929_270_587_7e-10;
+    let mut out = [0.0; N];
+    for lane in 0..N {
+        let x = if t[lane] < 700.0 { -t[lane] } else { -700.0 };
+        let shifted = x * std::f64::consts::LOG2_E + ROUND;
+        let k = shifted - ROUND;
+        let r = (x - k * LN_2_HIGH) - k * LN_2_LOW;
+        let mut sum = 1.0;
+        for n in (1..=13).rev() {
+            sum = 1.0 + sum * r * INVERSE[n];
+        }
+        let power = f64::from_bits(shifted.to_bits().wrapping_add(1023) << 52);
+        out[lane] = sum * power;
+    }
+    out
+}
+
+/// 1/n
+const INVERSE: [f64; 14] = {
+    let mut inverse = [0.0; 14];
+    let mut n = 1;
+    while n < 14 {
+        inverse[n] = 1.0 / n as f64;
+        n += 1;
+    }
+    inverse
+};
 
 /// e^{-T} Σ (2T)^k / ((2m+1)(2m+3)⋯(2m+2k+1)), used only to build the table.
 fn series(m: usize, t: f64) -> f64 {
@@ -199,6 +240,15 @@ mod tests {
         for (a, b) in below.into_iter().zip(above) {
             assert_relative_eq!(a, b, max_relative = 1e-13);
         }
+    }
+
+    #[test]
+    fn exponential() {
+        for step in 0..70_000 {
+            let t = f64::from(step) * 0.01;
+            assert_relative_eq!(exp_negative(&[t])[0], (-t).exp(), max_relative = 4e-16);
+        }
+        assert!(exp_negative(&[f64::MAX])[0] < 1e-300);
     }
 
     #[test]

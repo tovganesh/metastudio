@@ -1,8 +1,9 @@
 //! Four numbers at a time, one for each shell quartet of a batch.
 //!
 //! The integral code is written once against [`Vector`] and compiled for each instruction set.
-//! That only works if everything between the compiled entry point and the arithmetic is inlined,
-//! which is why those functions are marked `inline(always)`.
+//! That only works if everything between the compiled entry point and the arithmetic is inlined;
+//! otherwise each addition becomes a function call. So those functions are `inline(always)`, and
+//! vectors must not be touched inside closures, `map` included, which cannot be marked that way.
 
 use std::ops::{Add, Div, Mul, Sub};
 use std::sync::LazyLock;
@@ -57,6 +58,27 @@ pub fn simd_level() -> SimdLevel {
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C, align(32))]
 pub(crate) struct Lanes(pub [f64; LANES]);
+
+/// `[f(0), f(1), f(2)]`, for `xyz!(k => f(k))`.
+macro_rules! xyz {
+    ($k:ident => $value:expr) => {
+        [
+            {
+                let $k = 0;
+                $value
+            },
+            {
+                let $k = 1;
+                $value
+            },
+            {
+                let $k = 2;
+                $value
+            },
+        ]
+    };
+}
+pub(crate) use xyz;
 
 /// Arithmetic on numbers side by side.
 pub(crate) trait Real:
@@ -158,5 +180,173 @@ impl Vector for Portable {
     }
     fn kernel(l: [usize; 4]) -> Option<Kernel> {
         hgp::portable(l)
+    }
+}
+
+/// Implements an operator by calling an intrinsic.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+macro_rules! operator {
+    ($trait:ident, $method:ident, $type:ident, $intrinsic:ident) => {
+        impl $trait for $type {
+            type Output = Self;
+            #[inline(always)]
+            fn $method(self, other: Self) -> Self {
+                // SAFETY: values of this type exist only where the instruction set does.
+                unsafe { Self($intrinsic(self.0, other.0)) }
+            }
+        }
+    };
+}
+
+/// AVX2 and FMA. Only code reached through `target_feature` functions may use [`Avx2`].
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod x86 {
+    use std::arch::x86_64::*;
+
+    use super::*;
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct Avx2(__m256d);
+
+    operator!(Add, add, Avx2, _mm256_add_pd);
+    operator!(Sub, sub, Avx2, _mm256_sub_pd);
+    operator!(Mul, mul, Avx2, _mm256_mul_pd);
+    operator!(Div, div, Avx2, _mm256_div_pd);
+
+    // SAFETY, for all blocks below: as for the operators, and `Lanes` is 32 bytes aligned to 32.
+    impl Real for Avx2 {
+        #[inline(always)]
+        fn splat(value: f64) -> Self {
+            unsafe { Self(_mm256_set1_pd(value)) }
+        }
+        #[inline(always)]
+        fn mul_add(self, factor: Self, term: Self) -> Self {
+            unsafe { Self(_mm256_fmadd_pd(self.0, factor.0, term.0)) }
+        }
+    }
+
+    impl Vector for Avx2 {
+        #[inline(always)]
+        fn load(from: &Lanes) -> Self {
+            unsafe { Self(_mm256_load_pd(from.0.as_ptr())) }
+        }
+        #[inline(always)]
+        fn store(self, to: &mut Lanes) {
+            unsafe { _mm256_store_pd(to.0.as_mut_ptr(), self.0) }
+        }
+        #[inline(always)]
+        fn sqrt(self) -> Self {
+            unsafe { Self(_mm256_sqrt_pd(self.0)) }
+        }
+        fn kernel(l: [usize; 4]) -> Option<Kernel> {
+            hgp::avx2(l)
+        }
+    }
+
+    impl Register for Avx2 {
+        const WIDTH: usize = LANES;
+        #[inline(always)]
+        fn load_from(from: &Lanes, _first: usize) -> Self {
+            Self::load(from)
+        }
+        #[inline(always)]
+        fn store_from(self, to: &mut Lanes, _first: usize) {
+            self.store(to);
+        }
+    }
+}
+
+/// NEON. Only code reached through `target_feature` functions may use these types.
+#[cfg(target_arch = "aarch64")]
+pub(crate) mod arm {
+    use std::arch::aarch64::*;
+
+    use super::*;
+
+    /// One register.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Pair(float64x2_t);
+
+    operator!(Add, add, Pair, vaddq_f64);
+    operator!(Sub, sub, Pair, vsubq_f64);
+    operator!(Mul, mul, Pair, vmulq_f64);
+    operator!(Div, div, Pair, vdivq_f64);
+
+    // SAFETY, for all blocks below: as for the operators. The slices are checked to hold two
+    // numbers.
+    impl Real for Pair {
+        #[inline(always)]
+        fn splat(value: f64) -> Self {
+            unsafe { Self(vdupq_n_f64(value)) }
+        }
+        #[inline(always)]
+        fn mul_add(self, factor: Self, term: Self) -> Self {
+            unsafe { Self(vfmaq_f64(term.0, self.0, factor.0)) }
+        }
+    }
+
+    impl Register for Pair {
+        const WIDTH: usize = 2;
+        #[inline(always)]
+        fn load_from(from: &Lanes, first: usize) -> Self {
+            unsafe { Self(vld1q_f64(from.0[first..first + 2].as_ptr())) }
+        }
+        #[inline(always)]
+        fn store_from(self, to: &mut Lanes, first: usize) {
+            unsafe { vst1q_f64(to.0[first..first + 2].as_mut_ptr(), self.0) }
+        }
+    }
+
+    /// Two registers.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Neon(Pair, Pair);
+
+    macro_rules! both {
+        ($trait:ident, $method:ident) => {
+            impl $trait for Neon {
+                type Output = Self;
+                #[inline(always)]
+                fn $method(self, other: Self) -> Self {
+                    Self(self.0.$method(other.0), self.1.$method(other.1))
+                }
+            }
+        };
+    }
+    both!(Add, add);
+    both!(Sub, sub);
+    both!(Mul, mul);
+    both!(Div, div);
+
+    impl Real for Neon {
+        #[inline(always)]
+        fn splat(value: f64) -> Self {
+            Self(Pair::splat(value), Pair::splat(value))
+        }
+        #[inline(always)]
+        fn mul_add(self, factor: Self, term: Self) -> Self {
+            Self(
+                self.0.mul_add(factor.0, term.0),
+                self.1.mul_add(factor.1, term.1),
+            )
+        }
+    }
+
+    impl Vector for Neon {
+        #[inline(always)]
+        fn load(from: &Lanes) -> Self {
+            Self(Pair::load_from(from, 0), Pair::load_from(from, 2))
+        }
+        #[inline(always)]
+        fn store(self, to: &mut Lanes) {
+            self.0.store_from(to, 0);
+            self.1.store_from(to, 2);
+        }
+        #[inline(always)]
+        fn sqrt(self) -> Self {
+            unsafe { Self(Pair(vsqrtq_f64(self.0.0)), Pair(vsqrtq_f64(self.1.0))) }
+        }
+        fn kernel(l: [usize; 4]) -> Option<Kernel> {
+            hgp::neon(l)
+        }
     }
 }
