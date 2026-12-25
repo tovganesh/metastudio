@@ -551,11 +551,11 @@ impl Grid { pub fn new(m: &Molecule, s: GridSpec) -> Result<Self, ScfError>;
             pub fn weight_gradient(&self, m: &Molecule, range: Range<usize>) -> Vec<Vec<[f64; 3]>>; }
 ```
 
-**Decisions:** Treutler-Ahlrichs M4 radial points; Becke partition with three smoothing steps and Bragg-Slater size adjustment; pruning uses 14 angular points for the inner third of radial shells, 50 up to half, and the full rule beyond. Lebedev tables are stored as Rust constants taken from `fixtures/lebedev.json`. `ScfError` gains `UnsupportedGrid { angular, available }`.
+**Decisions:** Treutler-Ahlrichs M4 radial points; Becke partition with three smoothing steps and Treutler-Ahlrichs size adjustment of Bragg-Slater radii, so that unpruned grids equal PySCF's; pruning uses 14 angular points for the inner third of radial shells, 50 up to half, and the full rule beyond. Lebedev tables are stored as Rust constants taken from `fixtures/lebedev.json`. `ScfError` gains `UnsupportedGrid { angular, available }`.
 
-- [ ] **Step 1: Write the failing tests:** each Lebedev rule integrates every monomial up to its degree (14 → 5, 50 → 11, 302 → 29, 590 → 41) to 1e-12; ∫ of a normalized Gaussian on each atom of water is 1 within 1e-6; an angular count of 300 is refused, listing the choices; `weight_gradient` matches finite differences to 1e-6, with points moving with their owner; a single atom has zero weight gradient.
-- [ ] **Step 2:** Run `cargo test -p meta-scf --test grid`. Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add DFT grid`.
+- [x] **Step 1: Write the failing tests:** each Lebedev rule integrates every monomial up to its degree (14 → 5, 50 → 11, 302 → 29, 590 → 41) to 1e-12; ∫ of a normalized Gaussian on each atom of water is 1 within 1e-6; an angular count of 300 is refused, listing the choices; `weight_gradient` matches finite differences to 1e-6, with points moving with their owner; a single atom has zero weight gradient.
+- [x] **Step 2:** Run `cargo test -p meta-scf --test grid`. Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add DFT grid`.
 
 ### Task 14: Functionals
 
@@ -574,9 +574,9 @@ pub fn evaluate(f: Functional, x: &XcInput) -> XcOutput;
 
 `parse` accepts `svwn5`, `pbe`, `pbe0`, `b3lyp5` and `b3lyp-rpa`. Plain `b3lyp` returns an error explaining the two variants: `b3lyp5` (VWN5, the GAMESS convention) and `b3lyp-rpa` (the Gaussian convention). They differ by 0.037 hartree for water. `ScfError` gains `UnknownFunctional { name, hint }`.
 
-- [ ] **Step 1: Write the failing tests:** energy and first derivatives equal `functionals.json` to 1e-10 relative; at total density 0.3 and gradient (0.1, 0.05, 0.02), unpolarized, energy per electron is −0.556226330532 (SVWN5), −0.555966709687 (PBE), −0.440980477981 (B3LYP VWN5) and −0.444675743831 (B3LYP VWN-RPA), excluding exact exchange, within 1e-10; derivatives match finite differences; zero density, one empty spin, and density 1e-30 all give finite values; plain `b3lyp` gives the error above.
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement by hand-derived formulas. Densities below 1e-12 contribute zero. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add exchange-correlation functionals`.
+- [x] **Step 1: Write the failing tests:** energy and first derivatives equal `functionals.json` to 1e-10 relative; at total density 0.3 and gradient (0.1, 0.05, 0.02), unpolarized, energy per electron is −0.556226330532 (SVWN5), −0.555966709687 (PBE), −0.440980477981 (B3LYP VWN5) and −0.444675743831 (B3LYP VWN-RPA), excluding exact exchange, within 1e-10; derivatives match finite differences; zero density, one empty spin, and density 1e-30 all give finite values; plain `b3lyp` gives the error above.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement by hand-derived formulas. Densities below 1e-12 contribute zero. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add exchange-correlation functionals`.
 
 ### Task 15: Kohn-Sham energies
 
@@ -594,10 +594,10 @@ pub fn xc_matrix(b: &BasisSet, g: &Grid, f: Functional, densities: &[MatRef<f64>
 
 `run_hf` stays as a thin wrapper over `run_scf`.
 
-- [ ] **Step 1: Write the failing tests:** on `grid_water.json`, all five functionals match the table to 1e-6, and on `grid_oh.json` UKS B3LYP(VWN5) gives −75.6899656517 to 1e-6; every `dft.json` energy on our own unpruned (99,590) grid agrees to 2e-5, a grid-to-grid tolerance; pruning changes water by less than 2e-5; H and H2+ run with B3LYP; integrated electron count within 1e-4 for water, and a warning when the error exceeds 1e-3 per electron; rotating water changes the energy by less than 2e-5.
-- [ ] **Step 2:** Expected: FAIL.
-- [ ] **Step 3:** Implement. Process points in spatial blocks of about 128. For each block, keep only shells whose value can exceed 1e-12. Skip exchange integrals when `exact_exchange()` is 0. Parallelize over blocks.
-- [ ] **Step 4:** Expected: pass. **Step 5:** Commit: `add Kohn-Sham DFT`.
+- [x] **Step 1: Write the failing tests:** on `grid_water.json`, all five functionals match the table to 1e-6, and on `grid_oh.json` UKS B3LYP(VWN5) gives −75.6899656517 to 1e-6; every `dft.json` energy on our own unpruned (99,590) grid agrees to 1e-7, since the grids are equal; pruning changes water by less than 2e-5; H and H2+ run with B3LYP; integrated electron count within 1e-4 for water, and a warning when the error exceeds 1e-3 per electron; rotating water changes the energy by less than 2e-5.
+- [x] **Step 2:** Expected: FAIL.
+- [x] **Step 3:** Implement. Process points in spatial blocks of about 128. For each block, keep only shells whose value can exceed 1e-12. Skip exchange integrals when `exact_exchange()` is 0. Parallelize over blocks.
+- [x] **Step 4:** Expected: pass. **Step 5:** Commit: `add Kohn-Sham DFT`.
 
 ### Task 16: DFT gradients
 
@@ -605,9 +605,9 @@ pub fn xc_matrix(b: &BasisSet, g: &Grid, f: Functional, densities: &[MatRef<f64>
 
 **Interfaces — Produces:** `pub fn gradient(m: &Molecule, b: &BasisSet, t: &Theory, r: &ScfResult) -> Result<Vec<[f64; 3]>, ScfError>`, covering HF and DFT. `hf_gradient` remains.
 
-- [ ] **Step 1: Write the failing tests:** all five functionals match finite differences of our own energy to 1e-6 on rotated water with our (75,302) grid, pruned; the same for OH with PBE and B3LYP; `dft.json` gradients on an unpruned (99,590) grid agree to 1e-4; total force below 1e-6, which fails without weight derivatives; a cc-pVTZ case covers f functions.
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement, including second derivatives of basis functions for PBE-type functionals and `weight_gradient`. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add DFT gradients`. Open **PR 5**.
+- [x] **Step 1: Write the failing tests:** all five functionals match finite differences of our own energy to 1e-6 on rotated water with our (75,302) grid, pruned; the same for OH with PBE and B3LYP; `dft.json` gradients on an unpruned (99,590) grid agree to 1e-6; total force below 1e-6; a cc-pVTZ case covers f functions.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement, including second derivatives of basis functions for PBE-type functionals and `weight_gradient`. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add DFT gradients`. Open **PR 5**.
 
 ---
 

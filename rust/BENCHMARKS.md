@@ -58,4 +58,16 @@ seconds.
   in PySCF, all 243 components agree to 1.1e-7 hartree per bohr. After an SCF with the default
   settings here, they are within 3.0e-6 of the same reference.
 
-To repeat both comparisons, with Docker: `rust/tools/reference/speed.sh [runs] [threads] [threshold]`
+## B3LYP
+
+The same molecule and basis set, with the default (75,302) pruned grid of 836,889 points. One run
+of this program directly on Windows with 20 threads, in seconds, so not comparable with the tables
+above. PySCF was not timed.
+
+| | B3LYP (VWN5) | Hartree-Fock |
+|---|---|---|
+| Whole SCF, 13 iterations | 89.4 | 75.7 |
+| Gradient | 25.1 | 20.3 |
+| Energy, hartree | −1284.75981804 | −1276.98266423 |
+
+To repeat the comparisons with PySCF, with Docker: `rust/tools/reference/speed.sh [runs] [threads] [threshold]`
