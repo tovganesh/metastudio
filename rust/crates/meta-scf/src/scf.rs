@@ -278,8 +278,16 @@ impl Progress {
 struct TwoElectron {
     densities: Vec<Mat<f64>>,
     fock: Vec<Mat<f64>>,
+    energy: f64,
     /// Builds since the last one from the full density.
     increments: usize,
+}
+
+/// Half the trace of each density with its matrix.
+fn two_electron_energy(densities: &[Mat<f64>], focks: &[Mat<f64>]) -> f64 {
+    let pairs = densities.iter().zip(focks);
+    let traces = pairs.map(|(d, f)| trace_of_product(d.as_ref(), f.as_ref()));
+    0.5 * traces.sum::<f64>()
 }
 
 /// Energy, Fock matrices and orbital gradients of some densities.
@@ -373,26 +381,38 @@ impl System<'_> {
                 for (fock, last) in fock.iter_mut().zip(&last.fock) {
                     *fock += last;
                 }
+                // The same as from the new matrices alone if these were exact. But the integrals
+                // left out from them are here multiplied by the small change of the density, not
+                // by all of it, which would keep the energy moving after the orbitals have
+                // converged.
+                let energy = last.energy
+                    + two_electron_energy(&change, &last.fock)
+                    + two_electron_energy(&change, &fock);
                 TwoElectron {
                     densities: densities.to_vec(),
                     fock,
+                    energy,
                     increments: last.increments + 1,
                 }
             }
-            _ => TwoElectron {
-                densities: densities.to_vec(),
-                fock: self.two_electron(densities),
-                increments: 0,
-            },
+            _ => {
+                let fock = self.two_electron(densities);
+                TwoElectron {
+                    densities: densities.to_vec(),
+                    energy: two_electron_energy(densities, &fock),
+                    fock,
+                    increments: 0,
+                }
+            }
         };
         let views: Vec<_> = densities.iter().map(|d| d.as_ref()).collect();
         let xc = self.xc.as_ref().map(|xc| xc.build(&views));
-        let mut energy = self.repulsion + xc.as_ref().map_or(0.0, |xc| xc.energy);
+        let mut energy = self.repulsion + new.energy + xc.as_ref().map_or(0.0, |xc| xc.energy);
         let (mut focks, mut gradients) = (Vec::new(), Vec::new());
         let mut largest_gradient = 0.0_f64;
         for (spin, (density, two_electron)) in densities.iter().zip(&new.fock).enumerate() {
             let mut fock = &self.core + two_electron;
-            energy += 0.5 * trace_of_product(density.as_ref(), (&self.core + &fock).as_ref());
+            energy += trace_of_product(density.as_ref(), self.core.as_ref());
             if let Some(xc) = &xc {
                 fock += &xc.potentials[spin];
             }

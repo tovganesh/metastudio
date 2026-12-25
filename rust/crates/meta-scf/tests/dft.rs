@@ -101,6 +101,38 @@ fn all_energies_equal_reference() {
     assert_eq!(check_fixtures(|_, _| true), 50);
 }
 
+/// Rough screening makes the Coulomb matrix a little wrong in every iteration. The energy must not
+/// move with these errors, or the calculation goes on long after the orbitals have converged.
+#[test]
+fn screening_does_not_delay_convergence() {
+    let cases = dft_fixtures();
+    for (name, theory, r) in [
+        ("C2H4", Some(Pbe), Restricted),
+        ("H2CO", Some(Pbe), Unrestricted),
+        ("H2CO", Some(Pbe0), Restricted),
+        ("C2H4", None, Unrestricted),
+    ] {
+        let m = &cases.iter().find(|c| c.name == name).unwrap().molecule;
+        let theory = theory.map_or(Theory::HartreeFock, |functional| Theory::Dft {
+            functional,
+            grid: GridSpec::DEFAULT,
+        });
+        let [exact, rough] = [1e-14, 1e-9].map(|coulomb| {
+            let mut options = ScfOptions::default();
+            options.thresholds.coulomb = coulomb;
+            run_scf(m, &small(m), &theory, r, &options, None).unwrap()
+        });
+        assert!(
+            rough.iterations <= exact.iterations + 1,
+            "{name} {theory:?} {r:?}: {} iterations instead of {}",
+            rough.iterations,
+            exact.iterations
+        );
+        let error = rough.energy - exact.energy;
+        assert!(error.abs() < 1e-7, "{name} {theory:?} {r:?}: {error:.1e}");
+    }
+}
+
 #[test]
 fn unrestricted_equals_restricted_for_paired_spins() {
     let m = water();

@@ -380,7 +380,7 @@ r.molecule.to_file("out.xyz")
 - **MTA-specific behaviour.** `surface` is the only provision for refragmenting. Supplying an MTA Hessian comes with MTA.
 - **Hessians and frequencies**, and with them a check that a result is a true minimum (design section 5.1).
 - **Gradients with density fitting.** They would make PBE optimizations much faster, and are worth a plan of their own.
-- **The extra SCF iterations of PBE** with exact Coulomb (23 instead of 15 for α-tocopherol). Every step of a PBE optimization pays for them, so this small fix is best made before or beside PR 2.
+- **The extra SCF iterations of PBE** with exact Coulomb were fixed in a pull request of their own, before PR 1.
 
 ## After this plan
 
