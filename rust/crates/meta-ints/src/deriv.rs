@@ -6,6 +6,7 @@
 
 use std::f64::consts::PI;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use faer::MatRef;
 use meta_basis::{AngularKind, BasisSet, MAX_L, cart_scale, cart_to_sph, n_cart, n_sph};
@@ -451,33 +452,61 @@ pub fn eri_gradient(
             group
         })
         .collect();
+    let smallest = cutoff / g.largest();
+    let work = |pair: u32| {
+        let (first, second) = pairs.pair(pair as usize);
+        let functions = |shell: usize| n_cart(b.shells()[shell].l) as f64;
+        functions(first) * functions(second) * pairs.primitive_count(pair as usize) as f64
+    };
     let mut tasks = Vec::new();
-    for bra in 0..groups.len() {
-        for ket in 0..=bra {
-            let starts = (0..groups[bra].len()).step_by(PAIRS_PER_TASK);
-            let end = |start| groups[bra].len().min(start + PAIRS_PER_TASK);
-            tasks.extend(starts.map(|start| (bra, ket, start..end(start))));
+    for (i, bra) in groups.iter().enumerate() {
+        for (j, ket) in groups[..=i].iter().enumerate() {
+            for start in (0..bra.len()).step_by(PAIRS_PER_TASK) {
+                let first = schwarz[bra[start] as usize];
+                let partners = ket.partition_point(|&k| first * schwarz[k as usize] > smallest);
+                tasks.push(Task {
+                    bra: i,
+                    ket: j,
+                    range: start..bra.len().min(start + PAIRS_PER_TASK),
+                    cost: partners as f64 * work(bra[0]) * work(ket[0]),
+                });
+            }
         }
     }
+    // The most expensive first, so that all threads finish at about the same time.
+    tasks.sort_by(|x, y| y.cost.total_cmp(&x.cost));
+
     let shared = Shared {
         basis: b,
         density: g,
         pairs,
         derived: [0, 1].map(|side| [false, true].map(|up| pairs.derived(side, up))),
         cutoff,
-        smallest: cutoff / g.largest(),
+        smallest,
     };
-    tasks
-        .par_iter()
-        .fold(
-            || Worker::new(&shared, atoms),
-            |mut worker, (bra, ket, range): &(usize, usize, Range<usize>)| {
-                worker.run(&groups[*bra], &groups[*ket], bra == ket, range.clone());
-                worker
-            },
-        )
-        .map(|worker| worker.gradient)
-        .reduce(|| vec![[0.0; 3]; atoms], add)
+    let next = AtomicUsize::new(0);
+    let sums = rayon::broadcast(|_| {
+        let mut worker = Worker::new(&shared, atoms);
+        while let Some(task) = tasks.get(next.fetch_add(1, Ordering::Relaxed)) {
+            worker.run(
+                &groups[task.bra],
+                &groups[task.ket],
+                task.bra == task.ket,
+                task.range.clone(),
+            );
+        }
+        worker.gradient
+    });
+    sums.into_iter().fold(vec![[0.0; 3]; atoms], add)
+}
+
+/// Some pairs of one group, to be combined with another group.
+struct Task {
+    bra: usize,
+    ket: usize,
+    range: Range<usize>,
+    /// Estimated, to put the tasks in order.
+    cost: f64,
 }
 
 struct Shared<'a> {

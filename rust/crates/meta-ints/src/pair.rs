@@ -48,12 +48,15 @@ pub(crate) struct PrimitivePair {
     pub pb: [f64; 3],
 }
 
+/// Primitive pairs and their exponents a and b.
+type Primitives = Vec<(PrimitivePair, [f64; 2])>;
+
 impl ShellPairs {
     /// Pairs up the shells. Primitive pairs whose integrals are estimated to stay below
     /// `primitive_cutoff` are left out; 1e-14 keeps integrals correct to about 1e-12.
     pub fn new(basis: &BasisSet, primitive_cutoff: f64) -> Self {
         let shells = basis.shells();
-        let mut found: Vec<(ShellPair, Vec<(PrimitivePair, [f64; 2])>)> = (0..shells.len())
+        let mut found: Vec<(ShellPair, Primitives)> = (0..shells.len())
             .into_par_iter()
             .flat_map_iter(|i| {
                 (0..=i).filter_map(move |j| {
@@ -212,7 +215,7 @@ impl ShellPairs {
     }
 }
 
-fn primitives(a: &Shell, b: &Shell, cutoff: f64) -> Vec<(PrimitivePair, [f64; 2])> {
+fn primitives(a: &Shell, b: &Shell, cutoff: f64) -> Primitives {
     let distance_squared: f64 = (0..3).map(|k| (a.center[k] - b.center[k]).powi(2)).sum();
     let highest_scale = |l| cart_scale(l).iter().fold(1.0, |m: f64, &s| m.max(s));
     let scale = highest_scale(a.l) * highest_scale(b.l);
