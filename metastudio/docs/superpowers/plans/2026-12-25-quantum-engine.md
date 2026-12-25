@@ -294,18 +294,23 @@ pub fn eri(a: &Shell, b: &Shell, c: &Shell, d: &Shell, kind: AngularKind) -> Vec
 
 This code exists to catch errors in the fast code, so it shares nothing with it. It evaluates its own Boys function by the summed series and uses Hermite expansion coefficients, one primitive at a time.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn ssss_closed_form()   // four s primitives: 2π^{5/2}/(pq√(p+q)) K_ab K_cd F0(T), epsilon 1e-13
 #[test] fn eri_symmetries()     // all 8 permutations of random (pd|sf) agree to 1e-12
 #[test] fn translation_and_rotation() // Σ over a full spherical block of |(ab|cd)|² unchanged, 1e-11
 #[test] fn numerical_overlap()  // d–f overlap against a 3-D trapezoid sum, 1e-8
+#[test] fn boys_matches_the_fast_one()  // two methods, T from 0 to 5000, 1e-13 relative
+#[test] fn nuclear_closed_form()        // two s primitives, two charges, 1e-13
+#[test] fn higher_integrals_follow_from_lower_ones() // d/dA of l against l+1 and l−1, both electrons, 1e-8
+#[test] fn kinetic_is_the_laplacian_of_the_overlap() // 1e-7
+#[test] fn a_tight_charge_is_a_nucleus() // (ab|cc) with a very tight s against −nuclear, 1e-8
 ```
 
-- [ ] **Step 2:** Run `cargo test -p meta-ints --features oracle oracle`. Expected: FAIL.
-- [ ] **Step 3:** Implement. **Step 4:** Run again. Expected: pass.
-- [ ] **Step 5:** Commit: `add independent integral check`.
+- [x] **Step 2:** Run `cargo test -p meta-ints --features oracle oracle`. Expected: FAIL.
+- [x] **Step 3:** Implement. **Step 4:** Run again. Expected: pass.
+- [x] **Step 5:** Commit: `add independent integral check`.
 
 ### Task 6: One-electron integrals
 

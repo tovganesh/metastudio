@@ -203,6 +203,8 @@ name = "meta-ints"
 version = "0.1.0"
 dependencies = [
  "approx",
+ "meta-basis",
+ "meta-ints",
  "proptest",
 ]
 
