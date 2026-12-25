@@ -360,25 +360,10 @@ mod tests {
     use approx::assert_abs_diff_eq;
 
     use super::*;
+    use crate::random::Random;
     use crate::vector::center;
 
     const WATER: [Vector; 3] = [[0.0, -0.14, 0.0], [1.64, 1.14, 0.0], [-1.64, 1.14, 0.3]];
-
-    /// Numbers from -1 to 1, always the same.
-    struct Random(u64);
-
-    impl Random {
-        fn next(&mut self) -> f64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            (self.0 >> 11) as f64 / (1_u64 << 52) as f64 - 1.0
-        }
-
-        fn shaken(&mut self, x: &[Vector], by: f64) -> Vec<Vector> {
-            x.iter().map(|p| p.map(|v| v + by * self.next())).collect()
-        }
-    }
 
     fn about_z(x: &[Vector], angle: f64) -> Vec<Vector> {
         let (s, c) = angle.sin_cos();
