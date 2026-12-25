@@ -1,0 +1,13 @@
+{
+"about": {"pyscf": "2.15.1", "libxc": "7.1.2", "machine": "Intel Core i9-13900H", "system": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.41", "note": "one run, for orientation, while other builds shared the computer; the speed gate measures both programs side by side"},
+"molecule": "alpha-tocopherol.sdf",
+"method": "RHF/6-31G*, Cartesian, integrals recomputed each time",
+"functions": 565,
+"threads": 8,
+"energy": -1276.98266424,
+"cycles": 11,
+"full_build_seconds": [25.45, 25.73, 26.57],
+"full_build_median_seconds": 25.73,
+"scf_seconds": 283.8,
+"gradient_seconds": 292.3
+}

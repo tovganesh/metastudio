@@ -683,3 +683,5 @@ Measured on 2026-12-25: PySCF 2.15.1 in a Linux container (Docker on Windows) li
 | Energy at cycle 11 | −1276.98266424 hartree |
 
 This is one run, for orientation only. It reached its five-minute cap after cycle 11, when the energy was changing by 1e-8 hartree, so PySCF had not yet reported convergence and the gradient was not timed. By this figure the 3 × limit is roughly 12 minutes for the SCF and one minute per full build. Task 11 measures both programs again, side by side.
+
+A second run finished, while other builds shared the computer, and is stored in `rust/fixtures/timing.json`: 25.73 s per full build, 283.8 s for the converged SCF, 292.3 s for the gradient, energy −1276.98266424 hartree.
