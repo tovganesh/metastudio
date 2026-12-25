@@ -430,7 +430,7 @@ pub fn sad_density(m: &Molecule, basis: &BasisSet) -> Result<Mat<f64>, ScfError>
 - Incremental Fock: build from the density change, with a full build every 10 iterations and one before declaring convergence.
 - If the orbital gradient has not halved in 10 iterations, clear DIIS, apply a 0.3 hartree level shift and 30% damping until it falls below 1e-2, then resume plain DIIS.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn water_table()        // five RHF rows above, epsilon 1e-7
@@ -447,9 +447,9 @@ pub fn sad_density(m: &Molecule, basis: &BasisSet) -> Result<Mat<f64>, ScfError>
 
 If the H12 ring drops nothing at 1e-7, reduce the spacing until its smallest overlap eigenvalue is below the cutoff. The property under test must stay real.
 
-- [ ] **Step 2:** Run `cargo test -p meta-scf --test rhf --release`. Expected: FAIL.
-- [ ] **Step 3:** Implement with a core-Hamiltonian guess; make `water_table` pass. Commit: `add restricted Hartree-Fock`.
-- [ ] **Step 4:** Add SAD, incremental builds and stall recovery. Expected: whole file passes. Commit: `add SAD guess and SCF recovery`.
+- [x] **Step 2:** Run `cargo test -p meta-scf --test rhf --release`. Expected: FAIL.
+- [x] **Step 3:** Implement with a core-Hamiltonian guess; make `water_table` pass. Commit: `add restricted Hartree-Fock`.
+- [x] **Step 4:** Add SAD, incremental builds and stall recovery. Expected: whole file passes. Commit: `add SAD guess and SCF recovery`.
 
 ### Task 10: Unrestricted Hartree-Fock
 

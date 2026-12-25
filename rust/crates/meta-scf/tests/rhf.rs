@@ -8,7 +8,7 @@ use faer::Mat;
 use meta_basis::AngularKind::{self, Cartesian, Spherical};
 use meta_basis::{BasisError, BasisSet};
 use meta_mol::Molecule;
-use meta_scf::{Reference, ScfError, ScfOptions, ScfResult, run_hf};
+use meta_scf::{Reference, ScfError, ScfOptions, ScfResult, run_hf, sad_density};
 
 fn load(name: &str, m: &Molecule, kind: AngularKind) -> BasisSet {
     BasisSet::load(name, m, Some(kind)).unwrap()
@@ -160,12 +160,13 @@ fn not_converged_is_an_error() {
     );
 }
 
-/// Twelve hydrogen atoms in a ring, 1.2 bohr apart.
+/// Fourteen hydrogen atoms in a ring, 1.2 bohr apart. With twelve the highest pair of orbitals
+/// would be half filled, which gives several solutions to choose from.
 fn hydrogen_ring() -> Molecule {
-    let radius = 0.6 / (std::f64::consts::PI / 12.0).sin();
-    let atoms: Vec<_> = (0..12)
+    let radius = 0.6 / (std::f64::consts::PI / 14.0).sin();
+    let atoms: Vec<_> = (0..14)
         .map(|i| {
-            let angle = std::f64::consts::PI / 6.0 * f64::from(i);
+            let angle = std::f64::consts::PI / 7.0 * f64::from(i);
             ("H", [radius * angle.cos(), radius * angle.sin(), 0.0])
         })
         .collect();
@@ -187,13 +188,76 @@ fn diffuse_near_dependence() {
         .iter()
         .any(|w| w.contains("nearly dependent"));
     assert!(warned, "{:?}", result.warnings);
-    // Dropping a little more or less must not matter to this many digits.
+    // Dropping a few more must not matter to this many digits.
     let options = ScfOptions {
-        overlap_cutoff: 1e-6,
+        overlap_cutoff: 1e-5,
         ..ScfOptions::default()
     };
     let other = run_hf(&m, &basis, Reference::Restricted, &options, None).unwrap();
-    assert_abs_diff_eq!(result.energy, other.energy, epsilon = 1e-4);
+    assert_abs_diff_eq!(result.energy, other.energy, epsilon = 1e-6);
+}
+
+#[test]
+fn sad_electron_count() {
+    let hbr = molecule(&[("H", [0.0; 3]), ("Br", [0.0, 0.0, 2.67])], 0, 1);
+    let potassium = molecule(&[("K", [0.0; 3])], 0, 2);
+    for (m, electrons) in [(water(), 10.0), (hbr, 36.0), (potassium, 19.0)] {
+        for kind in [Cartesian, Spherical] {
+            let basis = load("6-31G*", &m, kind);
+            let density = sad_density(&m, &basis).unwrap();
+            assert_abs_diff_eq!(
+                total_electrons(&m, &basis, &density),
+                electrons,
+                epsilon = 1e-6
+            );
+        }
+    }
+}
+
+#[test]
+fn sad_atoms_are_round() {
+    // The three p functions of an oxygen atom are equally occupied, although it has only four
+    // p electrons.
+    let m = molecule(&[("O", [0.0; 3])], 0, 3);
+    let basis = load("6-31G*", &m, Spherical);
+    let density = sad_density(&m, &basis).unwrap();
+    for shell in basis.shells().iter().filter(|s| s.l == 1) {
+        let [x, y, z] = [0, 1, 2].map(|k| density[(shell.offset + k, shell.offset + k)]);
+        assert!(x > 0.01);
+        assert_abs_diff_eq!(x, y, epsilon = 1e-10);
+        assert_abs_diff_eq!(x, z, epsilon = 1e-10);
+    }
+}
+
+#[test]
+fn sad_beats_core_guess() {
+    let case = fixtures().into_iter().find(|c| c.name == "C2H4").unwrap();
+    let sad = rhf(&case.molecule, &case.basis).unwrap();
+    // From no electrons at all, the first Fock matrix is the core Hamiltonian.
+    let none = Mat::zeros(case.basis.len(), case.basis.len());
+    let core = run_hf(
+        &case.molecule,
+        &case.basis,
+        Reference::Restricted,
+        &ScfOptions::default(),
+        Some(&[none]),
+    )
+    .unwrap();
+    assert_abs_diff_eq!(sad.energy, core.energy, epsilon = 1e-8);
+    assert!(
+        sad.iterations <= core.iterations,
+        "{} and {}",
+        sad.iterations,
+        core.iterations
+    );
+}
+
+#[test]
+fn a_stall_does_not_end_in_a_higher_state() {
+    // Without the recovery this ends 0.013 hartree higher.
+    let m = molecule(&[("Li", [0.0; 3]), ("F", [0.0, 0.0, 12.0])], 0, 1);
+    let result = rhf(&m, &load("3-21G", &m, Cartesian)).unwrap();
+    assert_abs_diff_eq!(result.energy, -106.066027, epsilon = 1e-6);
 }
 
 #[test]

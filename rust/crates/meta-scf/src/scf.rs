@@ -6,9 +6,19 @@ use meta_ints::{kinetic, nuclear, overlap};
 use meta_mol::Molecule;
 
 use crate::diis::Diis;
+use crate::guess::sad_density;
 use crate::jk::JkBuilder;
 use crate::method::{Reference, ScfError, ScfOptions, ScfResult, SpinState};
 use crate::orth::{is_finite, largest, orbital_gradient, orbitals, orthonormal, trace_of_product};
+
+/// The orbital gradient has to halve within this many iterations.
+const PATIENCE: usize = 10;
+/// Careful steps are taken only while the orbital gradient is above this.
+const RECOVERED: f64 = 1e-2;
+/// Hartree added to the energies of empty orbitals in careful steps.
+const LEVEL_SHIFT: f64 = 0.3;
+/// Share of the previous density kept in careful steps.
+const DAMPING: f64 = 0.3;
 
 /// Computes the Hartree-Fock energy and orbitals of a molecule.
 ///
@@ -52,7 +62,7 @@ pub fn run_hf(
         x,
         occupied,
     };
-    let densities = starting_densities(basis, &system, guess)?;
+    let densities = starting_densities(m, basis, &system, guess)?;
     let mut result = system.iterate(densities, o)?;
     result.dropped_functions = basis.len() - system.x.ncols();
     if result.dropped_functions > 0 {
@@ -67,14 +77,22 @@ pub fn run_hf(
 }
 
 fn starting_densities(
+    m: &Molecule,
     basis: &BasisSet,
     system: &System,
     guess: Option<&[Mat<f64>]>,
 ) -> Result<Vec<Mat<f64>>, ScfError> {
     let n = basis.len();
     let Some(guess) = guess else {
-        // Without electrons the first Fock matrix is the core Hamiltonian.
-        return Ok(vec![Mat::zeros(n, n); system.occupied.len()]);
+        let atoms = sad_density(m, basis)?;
+        let electrons = trace_of_product(atoms.as_ref(), system.overlap.as_ref());
+        // The atoms are neutral and do not know the spins.
+        let share = |&occupied: &usize| system.per_orbital * occupied as f64 / electrons;
+        return Ok(system
+            .occupied
+            .iter()
+            .map(|occupied| Scale(share(occupied)) * &atoms)
+            .collect());
     };
     let fits = guess.iter().all(|d| (d.nrows(), d.ncols()) == (n, n));
     if guess.len() != system.occupied.len() || !fits {
@@ -106,6 +124,61 @@ struct System<'a> {
     per_orbital: f64,
 }
 
+/// How to get to the next densities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// By DIIS.
+    Extrapolate,
+    /// By DIIS that forgets what came before.
+    Restart,
+    /// With a level shift and damping, without DIIS.
+    Careful,
+}
+
+/// Notices when the iterations get nowhere.
+struct Progress {
+    /// Orbital gradient when it last halved, and iterations since.
+    mark: f64,
+    since: usize,
+    recovering: bool,
+}
+
+impl Progress {
+    fn new() -> Self {
+        Self {
+            mark: f64::INFINITY,
+            since: 0,
+            recovering: false,
+        }
+    }
+
+    /// Chooses the next step, given the present orbital gradient.
+    fn step(&mut self, gradient: f64) -> Step {
+        if self.recovering {
+            if gradient >= RECOVERED {
+                return Step::Careful;
+            }
+            *self = Self::new();
+        }
+        if gradient <= 0.5 * self.mark {
+            (self.mark, self.since) = (gradient, 0);
+            return Step::Extrapolate;
+        }
+        self.since += 1;
+        if self.since < PATIENCE {
+            return Step::Extrapolate;
+        }
+        // DIIS may be held at a point that is not the lowest by what it remembers of it.
+        *self = Self::new();
+        self.recovering = gradient >= RECOVERED;
+        if self.recovering {
+            Step::Careful
+        } else {
+            Step::Restart
+        }
+    }
+}
+
 /// Two-electron part of the Fock matrices, and the densities it was built from.
 struct TwoElectron {
     densities: Vec<Mat<f64>>,
@@ -125,6 +198,7 @@ struct Point {
 impl System<'_> {
     fn iterate(&self, mut densities: Vec<Mat<f64>>, o: &ScfOptions) -> Result<ScfResult, ScfError> {
         let mut diis = Diis::new(o.diis_size);
+        let mut progress = Progress::new();
         let mut built = None;
         let (mut energy, mut energy_change, mut gradient) = (f64::NAN, f64::NAN, f64::NAN);
         for iteration in 1..=o.max_iter {
@@ -144,14 +218,36 @@ impl System<'_> {
             energy_change = point.energy - energy;
             energy = point.energy;
             gradient = point.largest_gradient;
-            let fock = diis.extrapolate(point.fock, point.gradient);
-            densities = self.densities(&fock)?;
+            let step = progress.step(gradient);
+            if step != Step::Extrapolate {
+                diis.clear();
+            }
+            if step == Step::Careful {
+                let mut fock = point.fock;
+                self.shift_empty_orbitals(&mut fock, &densities);
+                let new = self.densities(&fock)?;
+                for (density, new) in densities.iter_mut().zip(new) {
+                    *density = Scale(DAMPING) * &*density + Scale(1.0 - DAMPING) * new;
+                }
+            } else {
+                let fock = diis.extrapolate(point.fock, point.gradient);
+                densities = self.densities(&fock)?;
+            }
         }
         Err(ScfError::NotConverged {
             iterations: o.max_iter,
             energy_change,
             gradient,
         })
+    }
+
+    /// Raises the energy of the empty orbitals, so that they mix less with the occupied ones.
+    fn shift_empty_orbitals(&self, focks: &mut [Mat<f64>], densities: &[Mat<f64>]) {
+        for (fock, density) in focks.iter_mut().zip(densities) {
+            let occupied = &self.overlap * density * &self.overlap;
+            *fock +=
+                Scale(LEVEL_SHIFT) * (&self.overlap - Scale(1.0 / self.per_orbital) * occupied);
+        }
     }
 
     /// Densities of the lowest orbitals.
@@ -270,5 +366,38 @@ impl System<'_> {
             s_squared: 0.0,
             warnings: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steady_progress_is_left_alone() {
+        let mut progress = Progress::new();
+        let mut gradient = 1.0;
+        for _ in 0..100 {
+            assert_eq!(progress.step(gradient), Step::Extrapolate);
+            // Halves about every 7 iterations.
+            gradient *= 0.9;
+        }
+    }
+
+    #[test]
+    fn a_stall_starts_recovery_and_a_small_gradient_ends_it() {
+        let mut progress = Progress::new();
+        assert!((0..PATIENCE).all(|_| progress.step(0.5) == Step::Extrapolate));
+        assert_eq!(progress.step(0.5), Step::Careful);
+        assert_eq!(progress.step(0.1), Step::Careful);
+        assert_eq!(progress.step(0.009), Step::Extrapolate);
+    }
+
+    #[test]
+    fn a_stall_near_the_end_only_restarts_diis() {
+        let mut progress = Progress::new();
+        assert!((0..PATIENCE).all(|_| progress.step(0.009) == Step::Extrapolate));
+        assert_eq!(progress.step(0.009), Step::Restart);
+        assert_eq!(progress.step(0.009), Step::Extrapolate);
     }
 }

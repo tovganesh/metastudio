@@ -27,6 +27,10 @@ impl Diis {
         }
     }
 
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     /// The combination of the matrices so far whose errors cancel best.
     pub fn extrapolate(&mut self, focks: Vec<Mat<f64>>, errors: Vec<Mat<f64>>) -> Vec<Mat<f64>> {
         if self.entries.len() == self.size {
