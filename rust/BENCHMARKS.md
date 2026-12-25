@@ -39,4 +39,23 @@ All runs, in order:
 - One molecule and one basis set. Basis sets with many f functions may compare less well, because
   those integrals gain least from AVX2.
 
-To repeat, with Docker: `rust/tools/reference/speed.sh [runs] [threads] [threshold]`
+## Hartree-Fock gradient against PySCF
+
+The same molecule, basis set, container and number of threads. One run of each program, in
+seconds.
+
+| | MeTA Studio | PySCF 2.15.1 | Ratio |
+|---|---|---|---|
+| Gradient, after the SCF | 32.4 | 311.7 | 0.10 |
+
+- The computer was less idle than for the table above. PySCF's full build took 34.4 instead of
+  23.8, and its SCF 292.3 instead of 245.2; here the build took 12.6 instead of 9.97, and the SCF
+  113.6 instead of 94.8. The two programs ran about two hours apart. An earlier run of its gradient, while other
+  programs were running, took 292.3.
+- Here shell quartets are left out when their integrals times the density are estimated below
+  1e-12. PySCF used its default settings.
+- With the SCF of both programs converged further, to an orbital gradient of 1e-7 here and 1e-6
+  in PySCF, all 243 components agree to 1.1e-7 hartree per bohr. After an SCF with the default
+  settings here, they are within 3.0e-6 of the same reference.
+
+To repeat both comparisons, with Docker: `rust/tools/reference/speed.sh [runs] [threads] [threshold]`
