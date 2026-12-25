@@ -4,6 +4,7 @@
 
 mod boys;
 mod engine;
+mod hgp;
 mod one_electron;
 #[cfg(feature = "oracle")]
 pub mod oracle;

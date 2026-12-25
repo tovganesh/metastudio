@@ -23,3 +23,7 @@ proptest = "1.12"
 [workspace.lints.clippy]
 # Loops over x, y, z that index several arrays read better than the suggested iterators.
 needless_range_loop = "allow"
+
+# The generated integral kernels are too long to run unoptimized: thousands of variables each.
+[profile.dev.package.meta-ints]
+opt-level = 2

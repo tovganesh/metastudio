@@ -7,6 +7,8 @@
 use std::ops::{Add, Div, Mul, Sub};
 use std::sync::LazyLock;
 
+use crate::hgp::{self, Kernel};
+
 /// Number of quartets computed together.
 pub(crate) const LANES: usize = 4;
 
@@ -56,16 +58,58 @@ pub fn simd_level() -> SimdLevel {
 #[repr(C, align(32))]
 pub(crate) struct Lanes(pub [f64; LANES]);
 
-/// Arithmetic on [`LANES`] numbers.
-pub(crate) trait Vector:
+/// Arithmetic on numbers side by side.
+pub(crate) trait Real:
     Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Div<Output = Self>
 {
     fn splat(value: f64) -> Self;
+    /// `self * factor + term`
+    fn mul_add(self, factor: Self, term: Self) -> Self;
+}
+
+/// [`LANES`] numbers.
+pub(crate) trait Vector: Real {
     fn load(from: &Lanes) -> Self;
     fn store(self, to: &mut Lanes);
     fn sqrt(self) -> Self;
-    /// `self * factor + term`
-    fn mul_add(self, factor: Self, term: Self) -> Self;
+    /// The generated kernel for these angular momenta, if there is one.
+    fn kernel(l: [usize; 4]) -> Option<Kernel>;
+}
+
+/// The numbers in one register.
+///
+/// A generated kernel has thousands of variables. Compilers cope when each fits a register, but
+/// take minutes when each is spread over several. So a kernel handles one register's lanes, and
+/// runs again for the others.
+pub(crate) trait Register: Real {
+    const WIDTH: usize;
+    /// The lanes from `first` on.
+    fn load_from(from: &Lanes, first: usize) -> Self;
+    fn store_from(self, to: &mut Lanes, first: usize);
+}
+
+impl Real for f64 {
+    #[inline(always)]
+    fn splat(value: f64) -> Self {
+        value
+    }
+    #[inline(always)]
+    fn mul_add(self, factor: Self, term: Self) -> Self {
+        // f64::mul_add is a slow library call where the processor has no such instruction.
+        self * factor + term
+    }
+}
+
+impl Register for f64 {
+    const WIDTH: usize = 1;
+    #[inline(always)]
+    fn load_from(from: &Lanes, first: usize) -> Self {
+        from.0[first]
+    }
+    #[inline(always)]
+    fn store_from(self, to: &mut Lanes, first: usize) {
+        to.0[first] = self;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -88,11 +132,18 @@ portable_operator!(Sub, sub, -);
 portable_operator!(Mul, mul, *);
 portable_operator!(Div, div, /);
 
-impl Vector for Portable {
+impl Real for Portable {
     #[inline(always)]
     fn splat(value: f64) -> Self {
         Self([value; LANES])
     }
+    #[inline(always)]
+    fn mul_add(self, factor: Self, term: Self) -> Self {
+        self * factor + term
+    }
+}
+
+impl Vector for Portable {
     #[inline(always)]
     fn load(from: &Lanes) -> Self {
         Self(from.0)
@@ -105,9 +156,7 @@ impl Vector for Portable {
     fn sqrt(self) -> Self {
         Self(self.0.map(f64::sqrt))
     }
-    #[inline(always)]
-    fn mul_add(self, factor: Self, term: Self) -> Self {
-        // f64::mul_add is a slow library call where the processor has no such instruction.
-        self * factor + term
+    fn kernel(l: [usize; 4]) -> Option<Kernel> {
+        hgp::portable(l)
     }
 }

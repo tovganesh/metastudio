@@ -25,6 +25,8 @@ pub(crate) struct ShellPair {
     /// Places in the basis set; the first has the higher angular momentum.
     shells: (usize, usize),
     pub l: (u8, u8),
+    /// A - B
+    pub ab: [f64; 3],
     first: usize,
     count: usize,
 }
@@ -62,6 +64,7 @@ impl ShellPairs {
                         let pair = ShellPair {
                             shells: (a, b),
                             l: (shells[a].l, shells[b].l),
+                            ab: [0, 1, 2].map(|k| shells[a].center[k] - shells[b].center[k]),
                             first: 0,
                             count: list.len(),
                         };

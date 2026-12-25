@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 
 use meta_basis::{AngularKind, BasisSet, MAX_L, cart_scale, cart_to_sph, n_cart, n_sph};
 
-use crate::boys::MAX_ORDER;
+use crate::boys::{MAX_ORDER, boys_lanes};
+use crate::hgp::{Kernel, MAX_TOTAL};
 use crate::pair::{PrimitivePair, ShellPairs};
 use crate::rys::{self, MAX_ROOTS};
 use crate::simd::{LANES, Lanes, Portable, SimdLevel, Vector, simd_level};
@@ -14,6 +15,7 @@ const L: usize = MAX_L as usize;
 /// Computes two-electron integrals (ab|cd). It holds scratch space, so each thread needs its own.
 pub struct EriEngine {
     level: SimdLevel,
+    rys_only: bool,
     scratch: Scratch,
     values: Vec<f64>,
 }
@@ -75,17 +77,44 @@ pub(crate) struct Primitive<V> {
     pub rho_q: V,
 }
 
+impl<V: Vector> Primitive<V> {
+    #[inline(always)]
+    fn stored(&self) -> Primitive<Lanes> {
+        #[inline(always)]
+        fn store<V: Vector>(value: V) -> Lanes {
+            let mut lanes = Lanes::default();
+            value.store(&mut lanes);
+            lanes
+        }
+        Primitive {
+            pa: self.pa.map(store),
+            pb: self.pb.map(store),
+            qc: self.qc.map(store),
+            qd: self.qd.map(store),
+            wp: self.wp.map(store),
+            wq: self.wq.map(store),
+            half_p: store(self.half_p),
+            half_q: store(self.half_q),
+            half_pq: store(self.half_pq),
+            rho_p: store(self.rho_p),
+            rho_q: store(self.rho_q),
+        }
+    }
+}
+
 struct Job<'a> {
     pairs: &'a ShellPairs,
     bra: [u32; LANES],
     ket: [u32; LANES],
     class: Class,
+    rys_only: bool,
 }
 
 impl EriEngine {
     pub fn new(_basis: &BasisSet) -> Self {
         Self {
             level: simd_level(),
+            rys_only: false,
             scratch: Scratch::default(),
             values: Vec::new(),
         }
@@ -103,7 +132,8 @@ impl EriEngine {
 
     /// Uses Rys quadrature for every class, to check the other method.
     #[cfg(feature = "oracle")]
-    pub fn rys_only(self) -> Self {
+    pub fn rys_only(mut self) -> Self {
+        self.rys_only = true;
         self
     }
 
@@ -152,6 +182,7 @@ impl EriEngine {
                 bra,
                 ket,
                 class,
+                rys_only: self.rys_only,
             };
             self.run(&job);
             for lane in 0..chunk.len() {
@@ -187,10 +218,59 @@ impl EriEngine {
 #[inline(always)]
 fn compute<V: Vector>(job: &Job, scratch: &mut Scratch) {
     let class = &job.class;
-    let (pairs, kind) = (job.pairs, job.pairs.kind());
-    gather(pairs, &job.bra, &mut scratch.bra);
-    gather(pairs, &job.ket, &mut scratch.ket);
+    gather(job.pairs, &job.bra, &mut scratch.bra);
+    gather(job.pairs, &job.ket, &mut scratch.ket);
 
+    match V::kernel(class.l) {
+        Some(kernel) if !job.rys_only => hgp::<V>(job, kernel, scratch),
+        _ => rys::<V>(job, scratch),
+    }
+}
+
+/// Generated kernels: (e0|f0) summed over primitives, then powers moved to B and D.
+#[inline(always)]
+fn hgp<V: Vector>(job: &Job, kernel: Kernel, scratch: &mut Scratch) {
+    let Scratch {
+        block,
+        spare,
+        bra,
+        ket,
+        ..
+    } = scratch;
+    let [la, lb, lc, ld] = job.class.l;
+    let total = job.class.total();
+    let size = |low, high| (low..=high).map(|l| n_cart(l as u8)).sum::<usize>();
+    let ket_size = size(lc, lc + ld);
+    clear(block, size(la, la + lb) * ket_size);
+    for bra in bra.iter() {
+        for ket in ket.iter() {
+            let (primitive, t, prefactor) = combine::<V>(bra, ket);
+            let mut argument = Lanes::default();
+            t.store(&mut argument);
+            let mut f = [[0.0; LANES]; MAX_TOTAL + 1];
+            boys_lanes(total, &argument.0, &mut f);
+            let mut start = [Lanes::default(); MAX_TOTAL + 1];
+            for m in 0..=total {
+                (V::load(&Lanes(f[m])) * prefactor).store(&mut start[m]);
+            }
+            // SAFETY: this code runs for `V`, so the computer has its instruction set.
+            unsafe { kernel(&primitive.stored(), &start, block) };
+        }
+    }
+
+    let kind = job.pairs.kind();
+    let ab = separation::<V>(job.pairs, &job.bra);
+    let cd = separation::<V>(job.pairs, &job.ket);
+    transfer::<V>(la, lb, ket_size, &ab, block, spare);
+    let bra_size = in_kind::<V>(la, lb, kind, ket_size, block, spare);
+    transpose::<V>(bra_size, ket_size, block, spare);
+    transfer::<V>(lc, ld, bra_size, &cd, block, spare);
+    in_kind::<V>(lc, ld, kind, bra_size, block, spare);
+}
+
+#[inline(always)]
+fn rys<V: Vector>(job: &Job, scratch: &mut Scratch) {
+    let class = &job.class;
     let [na, nb, nc, nd] = [0, 1, 2, 3].map(|i| class.cartesian(i));
     prepare_rys(class, scratch);
     clear(&mut scratch.block, na * nb * nc * nd);
@@ -206,6 +286,7 @@ fn compute<V: Vector>(job: &Job, scratch: &mut Scratch) {
     }
     (scratch.bra, scratch.ket) = (bra, ket);
 
+    let kind = job.pairs.kind();
     let Scratch { block, spare, .. } = scratch;
     let [la, lb, lc, ld] = class.l;
     let bra_size = in_kind::<V>(la, lb, kind, nc * nd, block, spare);
@@ -236,6 +317,83 @@ fn gather(pairs: &ShellPairs, lanes: &[u32; LANES], into: &mut Vec<PrimitiveLane
         }
     }
 }
+
+#[inline(always)]
+fn separation<V: Vector>(pairs: &ShellPairs, lanes: &[u32; LANES]) -> [V; 3] {
+    let distances = lanes.map(|i| pairs.get(i).ab);
+    [0, 1, 2].map(|k| V::load(&Lanes(distances.map(|ab| ab[k]))))
+}
+
+/// Turns rows (e0| with e from la to la + lb into (ab|, by (a,b+1| = (a+1,b| + (A-B) (a,b|.
+#[inline(always)]
+fn transfer<V: Vector>(
+    la: usize,
+    lb: usize,
+    width: usize,
+    ab: &[V; 3],
+    block: &mut Vec<Lanes>,
+    spare: &mut Vec<Lanes>,
+) {
+    for rows in &TRANSFERS[la * (L + 1) + lb] {
+        spare.resize(rows.len() * width, Lanes::default());
+        for (row, output) in rows.iter().zip(spare.chunks_mut(width)) {
+            let raised = &block[row.raised * width..(row.raised + 1) * width];
+            let same = &block[row.same * width..(row.same + 1) * width];
+            for ((slot, raised), same) in output.iter_mut().zip(raised).zip(same) {
+                V::load(same)
+                    .mul_add(ab[row.axis], V::load(raised))
+                    .store(slot);
+            }
+        }
+        std::mem::swap(block, spare);
+    }
+}
+
+/// Rows from which [`transfer`] makes one row.
+struct TransferRow {
+    raised: usize,
+    same: usize,
+    axis: usize,
+}
+
+/// For each la and lb, the rows after each power that moves to B.
+static TRANSFERS: LazyLock<Vec<Vec<Vec<TransferRow>>>> = LazyLock::new(|| {
+    let place = |list: &[[usize; 3]], powers: [usize; 3]| {
+        list.iter()
+            .position(|&p| p == powers)
+            .expect("every power is in the list")
+    };
+    let step = |la: usize, lb: usize, moved: usize| {
+        // Before the step b has `moved - 1` powers, and e runs up to la + lb - moved + 1.
+        let (before, after) = (cartesian_powers(moved - 1), cartesian_powers(moved));
+        let mut rows = Vec::new();
+        let mut start = 0;
+        for e in la..=la + lb - moved {
+            let (here, above) = (cartesian_powers(e), cartesian_powers(e + 1));
+            let next = start + here.len() * before.len();
+            for (i, &power) in here.iter().enumerate() {
+                for &b in &after {
+                    let axis = (0..3).find(|&k| b[k] > 0).expect("b has a power");
+                    let (mut raised, mut lower) = (power, b);
+                    raised[axis] += 1;
+                    lower[axis] -= 1;
+                    let lower = place(&before, lower);
+                    rows.push(TransferRow {
+                        raised: next + place(&above, raised) * before.len() + lower,
+                        same: start + i * before.len() + lower,
+                        axis,
+                    });
+                }
+            }
+            start = next;
+        }
+        rows
+    };
+    (0..(L + 1) * (L + 1))
+        .map(|n| (n / (L + 1), n % (L + 1)))
+        .map(|(la, lb)| (1..=lb).map(|moved| step(la, lb, moved)).collect())
+        .collect()
+});
 
 /// The recurrence factors of a primitive quartet, its argument for the Boys function, and the
 /// factor in front of the integrals.
