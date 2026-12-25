@@ -457,7 +457,7 @@ If the H12 ring drops nothing at 1e-7, reduce the spacing until its smallest ove
 
 **Interfaces:** same `run_hf` with `Reference::Unrestricted`; two `spins` entries, alpha first. Split the SAD density by electron count for the starting spins. One DIIS space holds both spins' errors together.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn oh_radical()        // −75.3821418719 within 1e-7; s_squared 0.755341 within 1e-5
@@ -467,8 +467,8 @@ If the H12 ring drops nothing at 1e-7, reduce the spacing until its smallest ove
 #[test] fn spin_contamination_warns() // warning when s_squared exceeds the exact value by more than 0.1
 ```
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. If a fixture converges to a higher solution than PySCF's stable one, improve the starting guess for that case; do not loosen the tolerance.
-- [ ] **Step 5:** Commit: `add unrestricted Hartree-Fock`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass. If a fixture converges to a higher solution than PySCF's stable one, improve the starting guess for that case; do not loosen the tolerance.
+- [x] **Step 5:** Commit: `add unrestricted Hartree-Fock`.
 
 ### Task 11: Speed gate
 

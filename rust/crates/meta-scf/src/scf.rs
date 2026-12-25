@@ -6,7 +6,7 @@ use meta_ints::{kinetic, nuclear, overlap};
 use meta_mol::Molecule;
 
 use crate::diis::Diis;
-use crate::guess::sad_density;
+use crate::guess::{axial_density, sad_density};
 use crate::jk::JkBuilder;
 use crate::method::{Reference, ScfError, ScfOptions, ScfResult, SpinState};
 use crate::orth::{is_finite, largest, orbital_gradient, orbitals, orthonormal, trace_of_product};
@@ -17,6 +17,8 @@ const PATIENCE: usize = 10;
 const RECOVERED: f64 = 1e-2;
 /// Hartree added to the energies of empty orbitals in careful steps.
 const LEVEL_SHIFT: f64 = 0.3;
+/// Largest excess of S² that is not worth a warning.
+const SPIN_CONTAMINATION: f64 = 0.1;
 /// Share of the previous density kept in careful steps.
 const DAMPING: f64 = 0.3;
 
@@ -39,11 +41,7 @@ pub fn run_hf(
             });
         }
         Reference::Restricted => vec![alpha],
-        Reference::Unrestricted => {
-            return Err(ScfError::Unsupported {
-                what: "unrestricted calculations are not available yet".to_string(),
-            });
-        }
+        Reference::Unrestricted => vec![alpha, beta],
     };
     let overlap = overlap(basis);
     let x = orthonormal(overlap.as_ref(), o.overlap_cutoff)?;
@@ -73,7 +71,21 @@ pub fn run_hf(
             basis.len()
         ));
     }
+    let exact = exact_s_squared(alpha - beta);
+    if result.s_squared > exact + SPIN_CONTAMINATION {
+        result.warnings.push(format!(
+            "S² is {:.3} instead of {exact:.3}: other spin states are mixed in, so the energy \
+             may be unreliable",
+            result.s_squared
+        ));
+    }
     Ok(result)
+}
+
+/// S² of a state with this many unpaired electrons, all with the same spin.
+fn exact_s_squared(unpaired: usize) -> f64 {
+    let spin = 0.5 * unpaired as f64;
+    spin * (spin + 1.0)
 }
 
 fn starting_densities(
@@ -84,15 +96,21 @@ fn starting_densities(
 ) -> Result<Vec<Mat<f64>>, ScfError> {
     let n = basis.len();
     let Some(guess) = guess else {
-        let atoms = sad_density(m, basis)?;
-        let electrons = trace_of_product(atoms.as_ref(), system.overlap.as_ref());
+        let mut guess = vec![sad_density(m, basis)?];
+        if system.occupied.len() == 2 {
+            let free_atom = m.atoms().len() == 1;
+            guess.push(if free_atom {
+                axial_density(m, basis)?
+            } else {
+                guess[0].clone()
+            });
+        }
         // The atoms are neutral and do not know the spins.
-        let share = |&occupied: &usize| system.per_orbital * occupied as f64 / electrons;
-        return Ok(system
-            .occupied
-            .iter()
-            .map(|occupied| Scale(share(occupied)) * &atoms)
-            .collect());
+        for (density, &occupied) in guess.iter_mut().zip(&system.occupied) {
+            let electrons = trace_of_product(density.as_ref(), system.overlap.as_ref());
+            *density = Scale(system.per_orbital * occupied as f64 / electrons) * &*density;
+        }
+        return Ok(guess);
     };
     let fits = guess.iter().all(|d| (d.nrows(), d.ncols()) == (n, n));
     if guess.len() != system.occupied.len() || !fits {
@@ -340,6 +358,17 @@ impl System<'_> {
             .collect()
     }
 
+    /// Expectation value of S², from the overlap of the two spins' orbitals: Szabo and Ostlund,
+    /// Modern Quantum Chemistry, eq. 2.271.
+    fn s_squared(&self, spins: &[SpinState]) -> f64 {
+        let [alpha, beta] = spins else {
+            return 0.0;
+        };
+        let common = &self.overlap * &beta.density * &self.overlap;
+        let common = trace_of_product(alpha.density.as_ref(), common.as_ref());
+        exact_s_squared(alpha.occupied - beta.occupied) + beta.occupied as f64 - common
+    }
+
     fn finish(
         &self,
         densities: Vec<Mat<f64>>,
@@ -360,10 +389,10 @@ impl System<'_> {
         }
         Ok(ScfResult {
             energy: point.energy,
+            s_squared: self.s_squared(&spins),
             spins,
             iterations,
             dropped_functions: 0,
-            s_squared: 0.0,
             warnings: Vec::new(),
         })
     }

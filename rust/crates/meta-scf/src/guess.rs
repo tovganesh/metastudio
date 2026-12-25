@@ -20,6 +20,19 @@ const OVERLAP_CUTOFF: f64 = 1e-7;
 /// Total density of the neutral atoms of a molecule, each computed alone and made spherical.
 /// It is not the density of the molecule, but a good start towards it.
 pub fn sad_density(m: &Molecule, basis: &BasisSet) -> Result<Mat<f64>, ScfError> {
+    atoms(m, basis, 1.0)
+}
+
+/// Like [`sad_density`], with more electrons along z than in the other directions.
+///
+/// A partly filled shell of a free atom has several solutions, microhartrees apart, and from a
+/// spherical start rounding would choose between them.
+pub(crate) fn axial_density(m: &Molecule, basis: &BasisSet) -> Result<Mat<f64>, ScfError> {
+    atoms(m, basis, 1.5)
+}
+
+/// `axial` is the share of the functions with m = 0, relative to a spherical atom.
+fn atoms(m: &Molecule, basis: &BasisSet, axial: f64) -> Result<Mat<f64>, ScfError> {
     let mut density = Mat::zeros(basis.len(), basis.len());
     let mut done: Vec<(Element, Vec<Shell>, Vec<Radial>)> = Vec::new();
     for (index, atom) in m.atoms().iter().enumerate() {
@@ -46,7 +59,7 @@ pub fn sad_density(m: &Molecule, basis: &BasisSet) -> Result<Mat<f64>, ScfError>
             }
         };
         for radial in &done[known].2 {
-            place(radial, &shells, basis.kind(), &mut density);
+            place(radial, &shells, basis.kind(), axial, &mut density);
         }
     }
     Ok(density)
@@ -61,21 +74,35 @@ struct Radial {
     density: Mat<f64>,
 }
 
-/// Adds an atom's density to that of the molecule.
-fn place(radial: &Radial, shells: &[&Shell], kind: AngularKind, density: &mut Mat<f64>) {
+/// Adds an atom's density to that of the molecule. For `axial` see [`atoms`].
+fn place(
+    radial: &Radial,
+    shells: &[&Shell],
+    kind: AngularKind,
+    axial: f64,
+    density: &mut Mat<f64>,
+) {
     let (rows, columns) = (n_sph(radial.l), n_cart(radial.l));
-    // Sum over the spherical functions, in terms of the basis functions of a shell.
     let to_spherical = cart_to_sph(radial.l);
-    let (size, angular): (usize, Box<dyn Fn(usize, usize) -> f64>) = match kind {
-        AngularKind::Spherical => (rows, Box::new(|p, q| f64::from(u8::from(p == q)))),
-        AngularKind::Cartesian => {
-            let sum = move |p: usize, q: usize| {
-                (0..rows)
-                    .map(|m| to_spherical[m * columns + p] * to_spherical[m * columns + q])
-                    .sum()
-            };
-            (columns, Box::new(sum))
-        }
+    // Only the function with m = 0 contains zˡ, which is the last Cartesian one.
+    let is_axial = |m: usize| to_spherical[(m + 1) * columns - 1] != 0.0;
+    // The number of electrons stays the same.
+    let others = (rows as f64 - axial) / (rows as f64 - 1.0);
+    let share = |m| match (radial.l, is_axial(m)) {
+        (0, _) => 1.0,
+        (_, true) => axial,
+        (_, false) => others,
+    };
+    let size = match kind {
+        AngularKind::Spherical => rows,
+        AngularKind::Cartesian => columns,
+    };
+    // Sum over the spherical functions, in terms of the basis functions of a shell.
+    let angular = |p: usize, q: usize| match kind {
+        AngularKind::Spherical => f64::from(u8::from(p == q)) * share(p),
+        AngularKind::Cartesian => (0..rows)
+            .map(|m| share(m) * to_spherical[m * columns + p] * to_spherical[m * columns + q])
+            .sum(),
     };
     for (i, &a) in radial.shells.iter().enumerate() {
         for (j, &b) in radial.shells.iter().enumerate() {
@@ -134,7 +161,13 @@ fn atomic_density(element: Element, shells: &[Shell]) -> Result<Vec<Radial>, Scf
     for _ in 0..MAX_ITER {
         let mut density = Mat::zeros(basis.len(), basis.len());
         for block in &blocks {
-            place(&block.radial, &shells, AngularKind::Spherical, &mut density);
+            place(
+                &block.radial,
+                &shells,
+                AngularKind::Spherical,
+                1.0,
+                &mut density,
+            );
         }
         let (j, k) = jk.build(&[density.as_ref()], true).remove(0);
         let fock = &core + j - Scale(0.5) * k.expect("exchange was asked for");
@@ -219,7 +252,8 @@ fn configuration(z: u8) -> [f64; 4] {
 
 #[cfg(test)]
 mod tests {
-    use super::configuration;
+    use super::*;
+    use crate::orth::trace_of_product;
 
     #[test]
     fn ground_state_configurations() {
@@ -232,6 +266,25 @@ mod tests {
         assert_eq!(configuration(35), [8.0, 17.0, 10.0, 0.0]);
         for z in 1..=118 {
             assert_eq!(configuration(z).iter().sum::<f64>(), f64::from(z));
+        }
+    }
+
+    #[test]
+    fn axial_atoms_have_as_many_electrons() {
+        let iron = Atom {
+            element: Element::from_symbol("Fe").unwrap(),
+            position: [0.0; 3],
+        };
+        let iron = Molecule::new(vec![iron], 0, 5).unwrap();
+        for kind in [AngularKind::Cartesian, AngularKind::Spherical] {
+            let basis = BasisSet::load("3-21G", &iron, Some(kind)).unwrap();
+            let electrons =
+                |density: Mat<f64>| trace_of_product(density.as_ref(), overlap(&basis).as_ref());
+            let axial = axial_density(&iron, &basis).unwrap();
+            let round = sad_density(&iron, &basis).unwrap();
+            assert!((&axial - &round).norm_max() > 0.01);
+            assert!((electrons(axial) - 26.0).abs() < 1e-6);
+            assert!((electrons(round) - 26.0).abs() < 1e-6);
         }
     }
 }
