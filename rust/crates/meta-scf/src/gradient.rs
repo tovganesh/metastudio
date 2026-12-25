@@ -1,4 +1,4 @@
-//! Forces of Hartree-Fock calculations.
+//! Forces of Hartree-Fock and density functional calculations.
 
 use faer::Mat;
 use meta_basis::{AngularKind, BasisSet, MAX_L, n_cart, n_sph};
@@ -7,9 +7,10 @@ use meta_ints::{
 };
 use meta_mol::Molecule;
 
+use crate::dft::{Grid, XcBuilder};
 use crate::guess::check_centers;
 use crate::jk::PRIMITIVE_CUTOFF;
-use crate::{ScfError, ScfResult};
+use crate::{ScfError, ScfResult, Theory};
 
 /// Shell quartets whose integrals times density are estimated to be below this are left out. For
 /// 81 atoms the largest error is 2e-8 hartree per bohr; with 1e-10 it would be 2e-6.
@@ -18,16 +19,27 @@ const CUTOFF: f64 = 1e-12;
 /// Derivative of the energy with respect to the position of each atom, in hartree per bohr. The
 /// forces are the negative of it.
 ///
-/// `r` must be the result for this molecule and basis set. The gradient is about as accurate as
-/// the orbital gradient is small, so converge that well for finite differences or tight geometry
-/// optimization.
+/// `r` must be the result for this molecule, basis set and theory. The gradient is about as
+/// accurate as the orbital gradient is small, so converge that well for finite differences or
+/// tight geometry optimization.
+pub fn gradient(
+    m: &Molecule,
+    b: &BasisSet,
+    t: &Theory,
+    r: &ScfResult,
+) -> Result<Vec<[f64; 3]>, ScfError> {
+    with_cutoff(m, b, t, r, CUTOFF)
+}
+
+/// [`gradient`] of a Hartree-Fock result.
 pub fn hf_gradient(m: &Molecule, b: &BasisSet, r: &ScfResult) -> Result<Vec<[f64; 3]>, ScfError> {
-    with_cutoff(m, b, r, CUTOFF)
+    gradient(m, b, &Theory::HartreeFock, r)
 }
 
 fn with_cutoff(
     m: &Molecule,
     b: &BasisSet,
+    t: &Theory,
     r: &ScfResult,
     cutoff: f64,
 ) -> Result<Vec<[f64; 3]>, ScfError> {
@@ -61,7 +73,11 @@ fn with_cutoff(
     }
 
     let pairs = ShellPairs::new(b, PRIMITIVE_CUTOFF);
-    let density = HfDensity::new(b, &total, r);
+    let exact_exchange = match t {
+        Theory::HartreeFock => 1.0,
+        Theory::Dft { functional, .. } => functional.exact_exchange(),
+    };
+    let density = HfDensity::new(b, &total, r, exact_exchange);
     let mut gradient = m.nuclear_repulsion_gradient();
     let mut add = |sign: f64, term: Vec<[f64; 3]>| {
         for (sum, value) in gradient.iter_mut().flatten().zip(term.iter().flatten()) {
@@ -73,6 +89,14 @@ fn with_cutoff(
     // The orbitals stay orthonormal when the overlaps change.
     add(-1.0, overlap_gradient(b, energy_weighted.as_ref(), atoms));
     add(1.0, eri_gradient(b, &pairs, &density, cutoff, atoms));
+    if let Theory::Dft { functional, grid } = *t {
+        let grid = Grid::new(m, grid)?;
+        let densities: Vec<_> = r.spins.iter().map(|spin| spin.density.as_ref()).collect();
+        add(
+            1.0,
+            XcBuilder::new(b, &grid, functional).gradient(m, &densities),
+        );
+    }
     Ok(gradient)
 }
 
@@ -83,18 +107,19 @@ struct Blocks {
 }
 
 /// Γ_μνλσ = ½ D_μν D_λσ - x Σ (P_μλ P_νσ + P_μσ P_νλ), with D of all electrons, and P of each
-/// spin and x = ¼, or P = D and x = ⅛ if restricted.
+/// spin and x = ¼, or P = D and x = ⅛ if restricted. A functional has only a share of x.
 struct HfDensity {
     functions: usize,
     shells: usize,
     ranges: Vec<std::ops::Range<usize>>,
     total: Blocks,
+    /// Empty without exact exchange.
     spins: Vec<Blocks>,
     exchange: f64,
 }
 
 impl HfDensity {
-    fn new(basis: &BasisSet, total: &Mat<f64>, r: &ScfResult) -> Self {
+    fn new(basis: &BasisSet, total: &Mat<f64>, r: &ScfResult, exact_exchange: f64) -> Self {
         let ranges: Vec<_> = basis
             .shells()
             .iter()
@@ -123,8 +148,12 @@ impl HfDensity {
             functions: n,
             shells: ranges.len(),
             total: blocks(total),
-            spins: r.spins.iter().map(|spin| blocks(&spin.density)).collect(),
-            exchange: if r.spins.len() == 1 { 0.125 } else { 0.25 },
+            spins: if exact_exchange == 0.0 {
+                Vec::new()
+            } else {
+                r.spins.iter().map(|spin| blocks(&spin.density)).collect()
+            },
+            exchange: exact_exchange * if r.spins.len() == 1 { 0.125 } else { 0.25 },
             ranges,
         }
     }
@@ -197,7 +226,7 @@ mod tests {
         };
         let r = run_hf(&m, &b, Reference::Restricted, &options, None).unwrap();
         let gradient = hf_gradient(&m, &b, &r).unwrap();
-        let exact = with_cutoff(&m, &b, &r, 1e-15).unwrap();
+        let exact = with_cutoff(&m, &b, &Theory::HartreeFock, &r, 1e-15).unwrap();
         let pairs = gradient.iter().flatten().zip(exact.iter().flatten());
         let error = pairs.fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
         assert!(error < 1e-7, "{error:.1e}");

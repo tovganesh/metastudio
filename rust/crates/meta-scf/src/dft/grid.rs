@@ -212,6 +212,10 @@ impl Partition {
         }
     }
 
+    pub(crate) fn atoms(&self) -> usize {
+        self.centers.len()
+    }
+
     /// Fills `s` and returns the sum of the cell functions.
     fn cells(&self, point: [f64; 3], s: &mut Scratch) -> f64 {
         let n = self.centers.len();

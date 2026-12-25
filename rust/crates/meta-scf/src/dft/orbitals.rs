@@ -16,7 +16,6 @@ const SECOND: [(usize, usize); 6] = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2,
 pub(crate) enum Order {
     Value,
     First,
-    #[allow(dead_code)]
     Second,
 }
 
