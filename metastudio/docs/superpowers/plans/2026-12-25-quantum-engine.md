@@ -660,10 +660,10 @@ mol = ms.Molecule.from_file("water.xyz")
 r = ms.QM(method="hf", basis="6-31g*").gradient(mol)      # r.energy, r.gradient (NumPy, hartree/bohr), r.record (dict)
 ```
 
-- [ ] **Step 1: Write the failing tests:** `QmEngine` through `&dyn EnergyModel` returns the water table's energy and gradient; every `RunRecord` field survives a JSON round trip; the command line prints −75.97474826 for water RHF/6-31G* and exits 0; an unreadable file, unknown basis, plain `b3lyp` and unconverged SCF (`--max-iter 2`) each exit 1 with a one-line message on stderr and no energy on stdout; Python gives the same energy to 1e-9, raises `metastudio.CalculationError` on failure, and releases the GIL while running.
-- [ ] **Step 2:** Run `cargo test --workspace --release`, then `maturin develop --release && pytest` in `meta-py`. Expected: FAIL.
-- [ ] **Step 3:** Implement. **Step 4:** Expected: pass. Add the Python test to CI on all three platforms.
-- [ ] **Step 5:** Commit: `add command line and Python package`.
+- [x] **Step 1: Write the failing tests:** `QmEngine` through `&dyn EnergyModel` returns the water table's energy and gradient; every `RunRecord` field survives a JSON round trip; the command line prints −75.97474826 for water RHF/6-31G* and exits 0; an unreadable file, unknown basis, plain `b3lyp` and unconverged SCF (`--max-iter 2`) each exit 1 with a one-line message on stderr and no energy on stdout; Python gives the same energy to 1e-9, raises `metastudio.CalculationError` on failure, and releases the GIL while running.
+- [x] **Step 2:** Run `cargo test --workspace --release`, then `python -m pip install ./crates/meta-py pytest && python -m pytest crates/meta-py/tests`. Expected: FAIL.
+- [x] **Step 3:** Implement. **Step 4:** Expected: pass. Add the Python test to CI on all three platforms.
+- [x] **Step 5:** Commit: `add command line and Python package`.
 
 ### Task 20: Acceptance and documentation
 

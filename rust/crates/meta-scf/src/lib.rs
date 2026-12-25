@@ -2,6 +2,7 @@
 
 mod dft;
 mod diis;
+mod engine;
 mod gradient;
 mod guess;
 mod jk;
@@ -12,6 +13,7 @@ mod ri;
 mod scf;
 
 pub use dft::{Functional, Grid, GridSpec, XcInput, XcMatrix, XcOutput, evaluate, xc_matrix};
+pub use engine::{AtomRecord, GridRecord, QmEngine, RunRecord, ThresholdRecord};
 pub use gradient::{gradient, hf_gradient};
 pub use guess::sad_density;
 pub use jk::{JkBuilder, JkThresholds};

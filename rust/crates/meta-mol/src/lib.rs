@@ -10,7 +10,7 @@ mod molecule;
 
 pub use element::Element;
 pub use error::MolError;
-pub use io::{read_sdf, read_xyz, write_xyz};
+pub use io::{read_file, read_sdf, read_xyz, write_xyz};
 pub use model::{EnergyModel, Evaluation, ModelError, Need};
 pub use molecule::{Atom, Bond, BondOrder, Molecule};
 

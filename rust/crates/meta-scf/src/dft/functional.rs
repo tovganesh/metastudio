@@ -31,6 +31,28 @@ impl Functional {
         self != Self::Svwn5
     }
 
+    /// The name that [`parse`](Self::parse) accepts.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Svwn5 => "svwn5",
+            Self::Pbe => "pbe",
+            Self::B3lypVwn5 => "b3lyp5",
+            Self::B3lypVwnRpa => "b3lyp-rpa",
+            Self::Pbe0 => "pbe0",
+        }
+    }
+
+    /// What exactly it consists of, where programs differ.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Svwn5 => "Slater exchange, VWN5 correlation",
+            Self::Pbe => "PBE exchange and correlation",
+            Self::B3lypVwn5 => "B3LYP with VWN5 local correlation, as in GAMESS",
+            Self::B3lypVwnRpa => "B3LYP with VWN-RPA local correlation, as in Gaussian",
+            Self::Pbe0 => "PBE with 25% exact exchange",
+        }
+    }
+
     /// Looks up `svwn5`, `pbe`, `pbe0`, `b3lyp5` or `b3lyp-rpa`, ignoring case.
     pub fn parse(name: &str) -> Result<Self, ScfError> {
         let hint = match name.to_ascii_lowercase().as_str() {
@@ -43,7 +65,7 @@ impl Functional {
                 "programs disagree on what that is: choose b3lyp5 (with VWN5, as in GAMESS) or \
                  b3lyp-rpa (as in Gaussian)"
             }
-            _ => "choose one of svwn5, pbe, pbe0, b3lyp5, b3lyp-rpa",
+            _ => "choose one of svwn5, pbe, pbe0, b3lyp5, b3lyp-rpa, or hf for Hartree-Fock",
         };
         Err(ScfError::UnknownFunctional {
             name: name.to_string(),

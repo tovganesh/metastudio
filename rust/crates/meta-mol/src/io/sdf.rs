@@ -7,6 +7,15 @@ const COUNTS_LINE: usize = 3;
 ///
 /// Fields have fixed widths: with 100 or more atoms, neighbouring numbers touch.
 pub fn read_sdf(text: &str, multiplicity: u32) -> Result<Molecule, MolError> {
+    read_sdf_with_charge(text, None, multiplicity)
+}
+
+/// As [`read_sdf`], with a charge that replaces the one in the file.
+pub(super) fn read_sdf_with_charge(
+    text: &str,
+    charge: Option<i32>,
+    multiplicity: u32,
+) -> Result<Molecule, MolError> {
     let lines: Vec<&str> = text.lines().collect();
     let line = |index: usize, what: &str| {
         lines
@@ -87,7 +96,7 @@ pub fn read_sdf(text: &str, multiplicity: u32) -> Result<Molecule, MolError> {
         }
     }
 
-    let charge = listed_charge.unwrap_or(atom_block_charge);
+    let charge = charge.or(listed_charge).unwrap_or(atom_block_charge);
     Ok(Molecule::new(atoms, charge, multiplicity)?.with_bonds(bonds))
 }
 

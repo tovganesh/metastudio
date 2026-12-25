@@ -25,6 +25,25 @@ pub enum Theory {
     },
 }
 
+impl Theory {
+    /// Looks up `hf` or a functional by name, ignoring case. `grid` is for the functional.
+    pub fn parse(name: &str, grid: GridSpec) -> Result<Self, ScfError> {
+        if name.eq_ignore_ascii_case("hf") {
+            return Ok(Self::HartreeFock);
+        }
+        let functional = Functional::parse(name)?;
+        Ok(Self::Dft { functional, grid })
+    }
+
+    /// The name that [`parse`](Self::parse) accepts.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::HartreeFock => "hf",
+            Self::Dft { functional, .. } => functional.name(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ScfOptions {
     /// Converged when the energy changes by less than this, in hartree, and ...

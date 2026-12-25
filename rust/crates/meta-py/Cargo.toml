@@ -1,0 +1,25 @@
+[package]
+name = "meta-py"
+description = "The metastudio Python package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Python finds it as `metastudio`; another name here keeps it apart from the command's files.
+[lib]
+name = "metastudio_python"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+meta-basis.workspace = true
+meta-mol.workspace = true
+meta-scf.workspace = true
+pyo3.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

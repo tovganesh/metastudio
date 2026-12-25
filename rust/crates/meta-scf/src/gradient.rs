@@ -36,6 +36,12 @@ pub fn hf_gradient(m: &Molecule, b: &BasisSet, r: &ScfResult) -> Result<Vec<[f64
     gradient(m, b, &Theory::HartreeFock, r)
 }
 
+pub(crate) fn no_fitted_gradient() -> ScfError {
+    ScfError::Unsupported {
+        what: "there are no gradients with density fitting; turn it off".to_string(),
+    }
+}
+
 fn with_cutoff(
     m: &Molecule,
     b: &BasisSet,
@@ -50,9 +56,7 @@ fn with_cutoff(
         });
     }
     if r.density_fitted {
-        return Err(ScfError::Unsupported {
-            what: "there are no gradients with density fitting; turn it off".to_string(),
-        });
+        return Err(no_fitted_gradient());
     }
     let fits = |spin: &crate::SpinState| {
         spin.density.nrows() == b.len() && spin.coefficients.nrows() == b.len()

@@ -4,9 +4,34 @@ mod xyz;
 pub use sdf::read_sdf;
 pub use xyz::{read_xyz, write_xyz};
 
+use std::path::Path;
 use std::str::FromStr;
 
-use crate::{Atom, BOHR_IN_ANGSTROM, Element, MolError};
+use crate::{Atom, BOHR_IN_ANGSTROM, Element, MolError, Molecule};
+
+/// Reads a molecule from an XYZ, SDF or MOL file, told apart by the end of its name.
+///
+/// `charge` replaces the one in the file. Without it, an XYZ file is taken to be neutral.
+pub fn read_file(
+    path: &Path,
+    charge: Option<i32>,
+    multiplicity: u32,
+) -> Result<Molecule, MolError> {
+    let shown = path.display().to_string();
+    let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
+    let read = match extension.to_str() {
+        Some("xyz") => |text: &str, charge: Option<i32>, multiplicity| {
+            read_xyz(text, charge.unwrap_or(0), multiplicity)
+        },
+        Some("sdf" | "mol") => sdf::read_sdf_with_charge,
+        _ => return Err(MolError::UnknownFormat { path: shown }),
+    };
+    let text = std::fs::read_to_string(path).map_err(|error| MolError::Unreadable {
+        path: shown,
+        message: error.to_string(),
+    })?;
+    read(&text, charge, multiplicity)
+}
 
 /// An error at a line counted from 0, reported counted from 1.
 fn parse_error(index: usize, message: impl Into<String>) -> MolError {
