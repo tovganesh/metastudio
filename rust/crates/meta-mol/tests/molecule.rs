@@ -308,6 +308,10 @@ fn malformed_sdf_is_an_error() {
         (good.replace("  1  2  1", "  1  2  8"), 7),
         (good.replace("CHG  1   1", "CHG  2   1"), 8),
         (good.replace("CHG  1   1", "CHG  1   7"), 8),
+        // An atom bonded to itself.
+        (good.replace("  1  2  1", "  2  2  1"), 7),
+        // Cut off before its end: a charge line could be missing.
+        (good.lines().take(7).collect::<Vec<_>>().join("\n"), 8),
     ];
     for (text, expected) in cases {
         match read_sdf(&text, 1) {

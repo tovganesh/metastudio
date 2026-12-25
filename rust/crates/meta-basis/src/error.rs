@@ -7,7 +7,10 @@ pub enum BasisError {
         name: String,
         available: &'static [&'static str],
     },
-    #[error("{basis} has no functions for {symbol}; choose a basis set that includes it")]
+    #[error(
+        "{basis} has no functions for {symbol}; choose another basis set \
+         (the built-in ones cover at most H to Kr)"
+    )]
     MissingElement {
         basis: &'static str,
         symbol: &'static str,

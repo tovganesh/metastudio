@@ -56,6 +56,10 @@ pub fn read_sdf(text: &str, multiplicity: u32) -> Result<Molecule, MolError> {
         let text = line(index, "its last bond")?;
         let i = atom_index(index, text.get(0..3), atom_count)?;
         let j = atom_index(index, text.get(3..6), atom_count)?;
+        if i == j {
+            let message = format!("atom {} is bonded to itself", i + 1);
+            return Err(parse_error(index, message));
+        }
         let order = match text.get(6..9).or(text.get(6..)).map_or("", str::trim) {
             "1" => BondOrder::Single,
             "2" => BondOrder::Double,
@@ -71,7 +75,8 @@ pub fn read_sdf(text: &str, multiplicity: u32) -> Result<Molecule, MolError> {
 
     // Any charge or radical line replaces every charge in the atom block.
     let mut listed_charge = None;
-    for (index, text) in lines.iter().enumerate().skip(first_property) {
+    for index in first_property.. {
+        let text = line(index, "its M  END line")?;
         if text.starts_with("M  END") {
             break;
         }

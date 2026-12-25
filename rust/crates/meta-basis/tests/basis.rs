@@ -222,6 +222,12 @@ fn missing_element_is_named() {
     ));
     let message = error.to_string();
     assert!(message.contains("cc-pVTZ") && message.contains('K'));
+
+    // No built-in set goes past krypton, so the advice must not be to pick another.
+    let message = BasisSet::load("STO-3G", &lone_atom("I"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("H to Kr"), "{message}");
 }
 
 #[test]
