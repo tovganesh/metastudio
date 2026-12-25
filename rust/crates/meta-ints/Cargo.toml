@@ -1,0 +1,36 @@
+[package]
+name = "meta-ints"
+description = "Gaussian integrals for MeTA Studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Slow, independent integrals that check the fast ones.
+oracle = []
+
+[dependencies]
+faer.workspace = true
+meta-basis.workspace = true
+meta-mol.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+criterion.workspace = true
+# Turns the feature on for every test build of this crate, and for nothing else.
+meta-ints = { path = ".", features = ["oracle"] }
+proptest.workspace = true
+
+[lib]
+# Leaves the command line of `cargo bench` to criterion.
+bench = false
+
+[[bench]]
+name = "eri"
+harness = false
+
+[lints]
+workspace = true

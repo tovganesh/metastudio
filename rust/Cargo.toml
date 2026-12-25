@@ -12,11 +12,19 @@ repository = "https://github.com/tovganesh/metastudio"
 [workspace.dependencies]
 meta-basis = { path = "crates/meta-basis" }
 meta-mol = { path = "crates/meta-mol" }
+faer = "0.24"
+rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 approx = "0.7"
+criterion = { version = "0.8", default-features = false }
+proptest = "1.12"
 
 [workspace.lints.clippy]
 # Loops over x, y, z that index several arrays read better than the suggested iterators.
 needless_range_loop = "allow"
+
+# The generated integral kernels are too long to run unoptimized: thousands of variables each.
+[profile.dev.package.meta-ints]
+opt-level = 2

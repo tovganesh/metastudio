@@ -265,20 +265,20 @@ Method, already checked in scratch against a library incomplete gamma function:
 - **T < 36:** nearest point of a table with spacing 0.1, 8-term Taylor series for the highest order (relative error 1.4e-14), then downward recursion. The table needs orders up to 17 + 7.
 - **T ≥ 36:** F₀ = ½√(π/T), then **upward** recursion F_{m+1} = ((2m+1)F_m − e^{−T})/(2T), keeping the exponential (relative error 1.3e-15 for T in 36–200, m ≤ 17). Do not use the pure asymptotic formula for each order: at m = 16 and T = 36 it is wrong by 1e-4.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn at_zero()             // F_m(0) = 1/(2m+1), epsilon 1e-15
 #[test] fn matches_series()      // relative 1e-13 against a plain summed series e^{-T} Σ (2T)^k/((2m+1)(2m+3)…), T in 0..60, m 0..=17
-#[test] fn continuous_at_switch()// T = 36 ± 1e-12 agree to 1e-13 relative
+#[test] fn continuous_at_switch()// T = 36 and the double just below agree to 1e-13 relative
 #[test] fn huge_argument()       // T = 1e8: finite and positive for m = 0
 #[test] fn lanes_match_scalar()  // proptest, exact to 1e-15 relative
 ```
 
-- [ ] **Step 2:** Run `cargo test -p meta-ints boys`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Build the table once at start-up from the summed series.
-- [ ] **Step 4:** Run again. Expected: pass.
-- [ ] **Step 5:** Commit: `add Boys function`.
+- [x] **Step 2:** Run `cargo test -p meta-ints boys`. Expected: FAIL.
+- [x] **Step 3:** Implement. Build the table once at start-up from the summed series.
+- [x] **Step 4:** Run again. Expected: pass.
+- [x] **Step 5:** Commit: `add Boys function`.
 
 ### Task 5: Independent McMurchie-Davidson integrals
 
@@ -294,18 +294,23 @@ pub fn eri(a: &Shell, b: &Shell, c: &Shell, d: &Shell, kind: AngularKind) -> Vec
 
 This code exists to catch errors in the fast code, so it shares nothing with it. It evaluates its own Boys function by the summed series and uses Hermite expansion coefficients, one primitive at a time.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn ssss_closed_form()   // four s primitives: 2π^{5/2}/(pq√(p+q)) K_ab K_cd F0(T), epsilon 1e-13
 #[test] fn eri_symmetries()     // all 8 permutations of random (pd|sf) agree to 1e-12
 #[test] fn translation_and_rotation() // Σ over a full spherical block of |(ab|cd)|² unchanged, 1e-11
 #[test] fn numerical_overlap()  // d–f overlap against a 3-D trapezoid sum, 1e-8
+#[test] fn boys_matches_the_fast_one()  // two methods, T from 0 to 5000, 1e-13 relative
+#[test] fn nuclear_closed_form()        // two s primitives, two charges, 1e-13
+#[test] fn higher_integrals_follow_from_lower_ones() // d/dA of l against l+1 and l−1, both electrons, 1e-8
+#[test] fn kinetic_is_the_laplacian_of_the_overlap() // 1e-7
+#[test] fn a_tight_charge_is_a_nucleus() // (ab|cc) with a very tight s against −nuclear, 1e-8
 ```
 
-- [ ] **Step 2:** Run `cargo test -p meta-ints --features oracle oracle`. Expected: FAIL.
-- [ ] **Step 3:** Implement. **Step 4:** Run again. Expected: pass.
-- [ ] **Step 5:** Commit: `add independent integral check`.
+- [x] **Step 2:** Run `cargo test -p meta-ints --features oracle oracle`. Expected: FAIL.
+- [x] **Step 3:** Implement. **Step 4:** Run again. Expected: pass.
+- [x] **Step 5:** Commit: `add independent integral check`.
 
 ### Task 6: One-electron integrals
 
@@ -313,10 +318,10 @@ This code exists to catch errors in the fast code, so it shares nothing with it.
 
 **Interfaces — Produces:** `overlap(&BasisSet) -> Mat<f64>`, `kinetic(&BasisSet) -> Mat<f64>`, `nuclear(&BasisSet, &Molecule) -> Mat<f64>`, `dipole(&BasisSet, origin: [f64; 3]) -> [Mat<f64>; 3]`, `potential_at(&BasisSet, density: MatRef<f64>, points: &[[f64; 3]]) -> Vec<f64>` (electronic part).
 
-- [ ] **Step 1: Write the failing tests:** overlap, kinetic and nuclear match `oracle` to 1e-12 for every shell pair s to g, both kinds; overlap diagonal is 1; `potential_at` a nucleus-free point equals the contraction of `oracle::nuclear` with charge 1; moving the molecule by (3, −2, 5) changes nothing above 1e-11.
-- [ ] **Step 2:** Run `cargo test -p meta-ints --test one_electron`. Expected: FAIL.
-- [ ] **Step 3:** Implement with Obara-Saika recurrences, parallel over shell pairs. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add one-electron integrals`.
+- [x] **Step 1: Write the failing tests:** overlap, kinetic and nuclear match `oracle` to 1e-12 (relative above 1) for every shell pair s to g, both kinds; overlap diagonal is 1; `potential_at` a nucleus-free point equals the contraction of `oracle::nuclear` with charge 1; moving the molecule by (3, −2, 5) changes nothing above 1e-11; dipole integrals equal oracle overlaps with the first shell raised by one.
+- [x] **Step 2:** Run `cargo test -p meta-ints --test one_electron`. Expected: FAIL.
+- [x] **Step 3:** Implement with Obara-Saika recurrences, parallel over shell pairs. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add one-electron integrals`.
 
 ### Task 7: Two-electron integrals
 
@@ -341,11 +346,11 @@ pub fn simd_level() -> SimdLevel;      // detected once; METASTUDIO_SIMD=portabl
 
 **Decisions**
 - **Generator:** for each class with all l ≤ 2 (21 classes), it plans the vertical recurrence to the needed (e0|f0) targets, contracts, then applies the horizontal recurrence, and writes straight-line Rust into `OUT_DIR`. Order intermediates to minimize the count computed. The planner takes a maximum l per centre, because Task 12 reuses it with one centre raised to f.
-- **SIMD:** kernels are `#[inline(always)]` functions over `[f64; 4]`, wrapped by `#[target_feature(enable = "avx2,fma")]`, NEON and plain versions. Four quartets of the same class run together. Quartets with fewer primitive pairs are padded with zero prefactors.
-- **Rys:** used when any l ≥ 3; up to 9 roots for (gg|gg). Roots and weights in x = t² come from a discretized Stieltjes procedure on 48 Gauss-Legendre points in t, followed by diagonalizing the tridiagonal matrix. For T ≥ 80 use the positive nodes of the 2n-point Gauss-Hermite rule, with x = y²/T and weight w/√T. Checked in scratch: moments correct to 7e-14 for 3, 5, 7 and 9 roots.
+- **SIMD:** kernels are `#[inline(always)]` functions over the numbers in one register, wrapped by `#[target_feature(enable = "avx2,fma")]`, NEON and plain versions, and rerun until four lanes are done. Kernels over `[f64; 4]` took minutes to compile. No closures around vector arithmetic: they are not compiled for the instruction set, and each addition becomes a call. Four quartets of the same class run together. Quartets with fewer primitive pairs are padded with zero prefactors.
+- **Rys:** used when any l ≥ 3; up to 9 roots for (gg|gg). Roots and weights in x = t² come from a discretized Stieltjes procedure on 48 Gauss-Legendre points in t, followed by diagonalizing the tridiagonal matrix. For T ≥ 80 use the positive nodes of the 2n-point Gauss-Hermite rule, with x = y²/T and weight w/√T. Checked in scratch: moments correct to 7e-14 for 3, 5, 7 and 9 roots. This takes 1 to 4 µs, so below T = 80 the points come from polynomials fitted to it once, one per unit of T. Powers are raised on all four centres directly; moving them from A to B afterwards lost digits for tight functions on B.
 - Transform to spherical functions after contraction, one index at a time.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn rys_moments()          // Σ w x^m = F_m(T), relative 2e-13, n = 1..=9, m < 2n, T in {0, 1e-8, 0.5, 20, 79.9, 80.1, 1000}
@@ -354,18 +359,22 @@ pub fn simd_level() -> SimdLevel;      // detected once; METASTUDIO_SIMD=portabl
 #[test] fn hgp_and_rys_agree()    // same s–d quartets through both paths, 1e-12
 #[test] fn every_simd_level_agrees() // portable against detected, 1e-13
 #[test] fn padded_batches()       // batch sizes 1..=9 with mixed primitive counts
-#[test] fn shared_centres()       // (aa|aa), (aa|bb), (ab|ab) with A = B: exact zeros in A−B do not divide
+#[test] fn shared_centers()       // (aa|aa), (aa|bb), (ab|ab) with A = B: exact zeros in A−B do not divide
+#[test] fn tight_second_centers() // the quartet that lost digits, 1e-14
+#[test] fn distant_charges()      // 300 bohr apart
+#[test] fn water_in_a_real_basis() // every quartet of water/6-31G*, batched by class
+#[test] fn shells_in_any_order()  // any order of a and b, ab and cd
 #[test] fn schwarz_is_a_bound()   // |(ab|cd)| ≤ Q_ab Q_cd + 1e-14, random quartets
 ```
 
-Random quartets use centres within 6 bohr, exponents 0.1 to 50 and one to three primitives, with a fixed seed.
+Tolerances are absolute up to 1 and relative above. `rys_moments` is a unit test in `rys.rs`. Random quartets use centres within 6 bohr, exponents 0.1 to 50 and one to three primitives, with a fixed seed.
 
-- [ ] **Step 2:** Run `cargo test -p meta-ints --test eri`. Expected: FAIL.
-- [ ] **Step 3:** Implement `ShellPairs` and Rys. Run `rys_moments` and `f_and_g_classes_match_oracle`. Expected: pass. Commit: `add Rys quadrature integrals`.
-- [ ] **Step 4:** Implement the generator and portable kernels. Run `all_sp_d_classes_match_oracle`. Expected: pass. Commit: `add generated HGP kernels`.
-- [ ] **Step 5:** Add SIMD wrappers and batching. Run the whole file. Expected: pass. Commit: `run integral kernels in SIMD batches`.
-- [ ] **Step 6:** Add a criterion benchmark reporting integrals per second for (ss|ss), (ps|ps), (pp|pp), (dp|dp) and (dd|dd), portable and SIMD. Record the figures in the PR. If AVX2 is less than 2 times portable for (pp|pp), profile before continuing.
-- [ ] **Step 7:** Run `cargo test -p meta-ints --release -- --ignored`. Expected: every class passes. Check that a clean release build of the crate stays under 3 minutes. If it does not, emit fewer, shared functions. Open **PR 2**.
+- [x] **Step 2:** Run `cargo test -p meta-ints --test eri`. Expected: FAIL.
+- [x] **Step 3:** Implement `ShellPairs` and Rys. Run `rys_moments` and `f_and_g_classes_match_oracle`. Expected: pass. Commit: `add Rys quadrature integrals`.
+- [x] **Step 4:** Implement the generator and portable kernels. Run `all_sp_d_classes_match_oracle`. Expected: pass. Commit: `add generated HGP kernels`.
+- [x] **Step 5:** Add SIMD wrappers and batching. Run the whole file. Expected: pass. Commit: `run integral kernels in SIMD batches`.
+- [x] **Step 6:** Add a criterion benchmark reporting integrals per second for (ss|ss), (ps|ps), (pp|pp), (dp|dp) and (dd|dd), portable and SIMD. Record the figures in the PR. If AVX2 is less than 2 times portable for (pp|pp), profile before continuing.
+- [x] **Step 7:** Run `cargo test -p meta-ints --release -- --ignored`. Expected: every class passes. Check that a clean release build of the crate stays under 3 minutes. If it does not, emit fewer, shared functions. Open **PR 2**.
 
 ---
 
