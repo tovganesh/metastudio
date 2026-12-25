@@ -398,10 +398,10 @@ impl<'a> JkBuilder<'a> {
 
 J_μν = Σ D_λσ (μν|λσ) and K_μν = Σ D_λσ (μλ|νσ), with no factors of ½.
 
-- [ ] **Step 1: Write the failing tests:** J and K equal those from the full `oracle::eri` tensor to 1e-10 for water/6-31G* with a random symmetric density; two densities in one call equal two calls to 1e-13; results with 1 and 8 threads agree to 1e-11; a zero density gives zero; for ten waters 20 bohr apart, screening skips at least 90% of shell quartets while J and K stay within 1e-8 of the unscreened result.
-- [ ] **Step 2:** Run `cargo test -p meta-scf --test jk`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Sort pairs by Schwarz value within each class and stop the inner loop early. Screen with Q_ab·Q_cd times the largest relevant density element, separately for J and K. Give rayon tasks of roughly equal estimated cost. Each thread owns its J and K; sum them at the end.
-- [ ] **Step 4:** Expected: pass. **Step 5:** Commit: `add direct Coulomb and exchange builder`.
+- [x] **Step 1: Write the failing tests:** J and K equal those from the full `oracle::eri` tensor to 1e-10 for water/6-31G* with a random symmetric density; two densities in one call equal two calls to 1e-13; results with 1 and 8 threads agree to 1e-11; a zero density gives zero; for ten waters 20 bohr apart, screening skips at least 90% of shell quartets while J and K stay within 1e-8 of the unscreened result.
+- [x] **Step 2:** Run `cargo test -p meta-scf --test jk`. Expected: FAIL.
+- [x] **Step 3:** Implement. Sort pairs by Schwarz value within each class and stop the inner loop early. Screen with Q_ab·Q_cd times the largest relevant density element, separately for J and K. Give rayon tasks of roughly equal estimated cost. Each thread owns its J and K; sum them at the end.
+- [x] **Step 4:** Expected: pass. **Step 5:** Commit: `add direct Coulomb and exchange builder`.
 
 ### Task 9: Restricted Hartree-Fock
 

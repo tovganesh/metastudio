@@ -1,0 +1,21 @@
+[package]
+name = "meta-scf"
+description = "Hartree-Fock and density functional calculations for MeTA Studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+faer.workspace = true
+meta-basis.workspace = true
+meta-ints.workspace = true
+meta-mol.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+meta-ints = { workspace = true, features = ["oracle"] }
+
+[lints]
+workspace = true

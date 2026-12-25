@@ -1,6 +1,7 @@
 //! Pairs of shells, with everything about them that two-electron integrals use again and again.
 
 use std::f64::consts::PI;
+use std::ops::Range;
 
 use meta_basis::{AngularKind, BasisSet, Shell, cart_scale};
 use rayon::prelude::*;
@@ -101,6 +102,23 @@ impl ShellPairs {
     /// momentum.
     pub fn pair(&self, i: usize) -> (usize, usize) {
         self.pairs[i].shells
+    }
+
+    /// Ranges of pairs with the same angular momenta and number of primitives, which make the
+    /// best batches. The angular momentum does not decrease from one to the next.
+    pub fn groups(&self) -> Vec<Range<usize>> {
+        let mut groups = Vec::new();
+        let mut start = 0;
+        for group in self.pairs.chunk_by(|x, y| (x.l, x.count) == (y.l, y.count)) {
+            groups.push(start..start + group.len());
+            start += group.len();
+        }
+        groups
+    }
+
+    /// Number of primitive pairs of pair `i`.
+    pub fn primitive_count(&self, i: usize) -> usize {
+        self.pairs[i].count
     }
 
     pub fn len(&self) -> usize {

@@ -836,6 +836,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "meta-scf"
+version = "0.1.0"
+dependencies = [
+ "faer",
+ "meta-basis",
+ "meta-ints",
+ "meta-mol",
+ "rayon",
+]
+
+[[package]]
 name = "nano-gemm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

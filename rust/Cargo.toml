@@ -11,6 +11,7 @@ repository = "https://github.com/tovganesh/metastudio"
 
 [workspace.dependencies]
 meta-basis = { path = "crates/meta-basis" }
+meta-ints = { path = "crates/meta-ints" }
 meta-mol = { path = "crates/meta-mol" }
 faer = "0.24"
 rayon = "1.12"
