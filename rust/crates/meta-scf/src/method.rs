@@ -1,0 +1,102 @@
+//! What a calculation is told, and what it returns.
+
+use faer::Mat;
+use meta_basis::BasisError;
+use thiserror::Error;
+
+use crate::jk::JkThresholds;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reference {
+    /// Every orbital holds two electrons.
+    Restricted,
+    /// Separate orbitals for the two spins.
+    Unrestricted,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScfOptions {
+    /// Converged when the energy changes by less than this, in hartree, and ...
+    pub energy_tol: f64,
+    /// ... no element of the orbital gradient is larger than this.
+    pub gradient_tol: f64,
+    pub max_iter: usize,
+    /// Fock matrices that DIIS remembers.
+    pub diis_size: usize,
+    /// Combinations of basis functions with overlap eigenvalues below this are dropped.
+    pub overlap_cutoff: f64,
+    /// Other iterations only add the change of the density to the Fock matrix.
+    pub full_rebuild_every: usize,
+    pub thresholds: JkThresholds,
+}
+
+impl Default for ScfOptions {
+    fn default() -> Self {
+        Self {
+            energy_tol: 1e-8,
+            gradient_tol: 1e-6,
+            max_iter: 100,
+            diis_size: 8,
+            overlap_cutoff: 1e-7,
+            full_rebuild_every: 10,
+            thresholds: JkThresholds::default(),
+        }
+    }
+}
+
+/// Orbitals of one spin, or of both in a restricted calculation.
+#[derive(Clone, Debug)]
+pub struct SpinState {
+    /// One column for each orbital, lowest energy first.
+    pub coefficients: Mat<f64>,
+    /// Orbital energies in hartree.
+    pub energies: Vec<f64>,
+    /// Number of occupied orbitals.
+    pub occupied: usize,
+    /// Density of this spin's electrons; in a restricted calculation of all electrons.
+    pub density: Mat<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScfResult {
+    /// Total energy in hartree, with the repulsion of the nuclei.
+    pub energy: f64,
+    /// One entry if restricted, otherwise alpha and beta.
+    pub spins: Vec<SpinState>,
+    pub iterations: usize,
+    /// Combinations of basis functions left out as nearly dependent.
+    pub dropped_functions: usize,
+    /// Expectation value of S².
+    pub s_squared: f64,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Error)]
+pub enum ScfError {
+    #[error(
+        "the SCF did not converge in {iterations} iterations (last energy change \
+         {energy_change:.1e} hartree, orbital gradient {gradient:.1e}); allow more iterations, \
+         or check the geometry, charge and multiplicity"
+    )]
+    NotConverged {
+        iterations: usize,
+        energy_change: f64,
+        gradient: f64,
+    },
+    #[error(
+        "a restricted calculation needs multiplicity 1, not {multiplicity}; \
+         use an unrestricted one"
+    )]
+    RestrictedNeedsSinglet { multiplicity: u32 },
+    #[error(
+        "{functions} independent basis functions cannot hold {electrons} electrons; \
+         use a larger basis set"
+    )]
+    TooFewFunctions { functions: usize, electrons: usize },
+    #[error("the {quantity} is not a finite number; check the geometry and the starting guess")]
+    NotFinite { quantity: &'static str },
+    #[error("{what}")]
+    Unsupported { what: String },
+    #[error(transparent)]
+    Basis(#[from] BasisError),
+}

@@ -839,11 +839,14 @@ dependencies = [
 name = "meta-scf"
 version = "0.1.0"
 dependencies = [
+ "approx",
  "faer",
  "meta-basis",
  "meta-ints",
  "meta-mol",
  "rayon",
+ "serde_json",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
