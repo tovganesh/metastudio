@@ -1,0 +1,387 @@
+//! Two-electron integrals over whole shell quartets, several quartets at a time.
+
+use std::sync::LazyLock;
+
+use meta_basis::{AngularKind, BasisSet, MAX_L, cart_scale, cart_to_sph, n_cart, n_sph};
+
+use crate::boys::MAX_ORDER;
+use crate::pair::{PrimitivePair, ShellPairs};
+use crate::rys::{self, MAX_ROOTS};
+use crate::simd::{LANES, Lanes, Portable, SimdLevel, Vector, simd_level};
+
+const L: usize = MAX_L as usize;
+
+/// Computes two-electron integrals (ab|cd). It holds scratch space, so each thread needs its own.
+pub struct EriEngine {
+    level: SimdLevel,
+    scratch: Scratch,
+    values: Vec<f64>,
+}
+
+/// Memory reused from batch to batch.
+#[derive(Default)]
+pub(crate) struct Scratch {
+    /// Integrals, at first bra by ket.
+    pub block: Vec<Lanes>,
+    /// Where the next step of the transformation goes.
+    spare: Vec<Lanes>,
+    bra: Vec<PrimitiveLanes>,
+    ket: Vec<PrimitiveLanes>,
+    /// Rys quadrature: the integrals over x, y and z.
+    pub lines: [Vec<Lanes>; 3],
+}
+
+/// Angular momenta of A, B, C and D.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Class {
+    pub l: [usize; 4],
+}
+
+impl Class {
+    pub fn total(&self) -> usize {
+        self.l.iter().sum()
+    }
+
+    fn cartesian(&self, i: usize) -> usize {
+        n_cart(self.l[i] as u8)
+    }
+}
+
+/// One primitive pair from each lane's shell pair.
+#[derive(Clone, Copy, Default)]
+struct PrimitiveLanes {
+    factor: Lanes,
+    p: Lanes,
+    center: [Lanes; 3],
+    pa: [Lanes; 3],
+    pb: [Lanes; 3],
+}
+
+/// What the recurrences need to know about two products of primitives, with exponents p and q and
+/// centers P and Q. W is the center of all four.
+pub(crate) struct Primitive<V> {
+    pub pa: [V; 3],
+    pub pb: [V; 3],
+    pub qc: [V; 3],
+    pub qd: [V; 3],
+    pub wp: [V; 3],
+    pub wq: [V; 3],
+    /// 1/2p, 1/2q and 1/2(p+q)
+    pub half_p: V,
+    pub half_q: V,
+    pub half_pq: V,
+    /// q/(p+q) and p/(p+q)
+    pub rho_p: V,
+    pub rho_q: V,
+}
+
+struct Job<'a> {
+    pairs: &'a ShellPairs,
+    bra: [u32; LANES],
+    ket: [u32; LANES],
+    class: Class,
+}
+
+impl EriEngine {
+    pub fn new(_basis: &BasisSet) -> Self {
+        Self {
+            level: simd_level(),
+            scratch: Scratch::default(),
+            values: Vec::new(),
+        }
+    }
+
+    /// Uses another instruction set than the best one.
+    ///
+    /// # Panics
+    /// If this computer does not have it.
+    pub fn with_simd_level(mut self, level: SimdLevel) -> Self {
+        assert!(level.is_available(), "this computer cannot run {level:?}");
+        self.level = level;
+        self
+    }
+
+    /// Uses Rys quadrature for every class, to check the other method.
+    #[cfg(feature = "oracle")]
+    pub fn rys_only(self) -> Self {
+        self
+    }
+
+    /// Computes the integrals (ab|cd) of each quartet, given as two places in `pairs`. All
+    /// quartets must have the same angular momenta. It is fastest when neighbours have the same
+    /// number of primitives, as they do in the order of `pairs`.
+    ///
+    /// `sink` gets each quartet's place in `quartets` and its integrals, d changing fastest.
+    ///
+    /// # Panics
+    /// If the quartets are of more than one class.
+    pub fn batch(
+        &mut self,
+        pairs: &ShellPairs,
+        quartets: &[(u32, u32)],
+        sink: &mut dyn FnMut(usize, &[f64]),
+    ) {
+        let Some(&(ab, cd)) = quartets.first() else {
+            return;
+        };
+        let (bra, ket) = (pairs.get(ab).l, pairs.get(cd).l);
+        assert!(
+            quartets
+                .iter()
+                .all(|&(ab, cd)| (pairs.get(ab).l, pairs.get(cd).l) == (bra, ket)),
+            "the quartets of a batch must be of one class"
+        );
+        // (ab|cd) = (cd|ab), so the higher class can always come first.
+        let swap = bra < ket;
+        let (first, second) = if swap { (ket, bra) } else { (bra, ket) };
+        let class = Class {
+            l: [first.0, first.1, second.0, second.1].map(usize::from),
+        };
+        let size = |l: (u8, u8)| n_functions(l.0, pairs.kind()) * n_functions(l.1, pairs.kind());
+        let (bra_size, ket_size) = (size(bra), size(ket));
+        self.values.resize(bra_size * ket_size, 0.0);
+
+        for (n, chunk) in quartets.chunks(LANES).enumerate() {
+            // A last batch that is not full repeats its last quartet.
+            let lanes: [(u32, u32); LANES] =
+                std::array::from_fn(|lane| chunk[lane.min(chunk.len() - 1)]);
+            let (ab, cd) = (lanes.map(|q| q.0), lanes.map(|q| q.1));
+            let (bra, ket) = if swap { (cd, ab) } else { (ab, cd) };
+            let job = Job {
+                pairs,
+                bra,
+                ket,
+                class,
+            };
+            self.run(&job);
+            for lane in 0..chunk.len() {
+                // The integrals come out with the ket first.
+                let block = &self.scratch.block;
+                if swap {
+                    for (value, lanes) in self.values.iter_mut().zip(block) {
+                        *value = lanes.0[lane];
+                    }
+                } else {
+                    for (i, row) in self.values.chunks_mut(ket_size).enumerate() {
+                        for (value, lanes) in
+                            row.iter_mut().zip(block[i..].iter().step_by(bra_size))
+                        {
+                            *value = lanes.0[lane];
+                        }
+                    }
+                }
+                sink(n * LANES + lane, &self.values);
+            }
+        }
+    }
+
+    fn run(&mut self, job: &Job) {
+        match self.level {
+            SimdLevel::Portable => compute::<Portable>(job, &mut self.scratch),
+            _ => compute::<Portable>(job, &mut self.scratch),
+        }
+    }
+}
+
+/// Computes four quartets. The result is in `scratch.block`, ket by bra.
+#[inline(always)]
+fn compute<V: Vector>(job: &Job, scratch: &mut Scratch) {
+    let class = &job.class;
+    let (pairs, kind) = (job.pairs, job.pairs.kind());
+    gather(pairs, &job.bra, &mut scratch.bra);
+    gather(pairs, &job.ket, &mut scratch.ket);
+
+    let [na, nb, nc, nd] = [0, 1, 2, 3].map(|i| class.cartesian(i));
+    prepare_rys(class, scratch);
+    clear(&mut scratch.block, na * nb * nc * nd);
+    let (bra, ket) = (
+        std::mem::take(&mut scratch.bra),
+        std::mem::take(&mut scratch.ket),
+    );
+    for bra in &bra {
+        for ket in &ket {
+            let (primitive, t, prefactor) = combine::<V>(bra, ket);
+            rys::add_primitive(class, &primitive, t, prefactor, scratch);
+        }
+    }
+    (scratch.bra, scratch.ket) = (bra, ket);
+
+    let Scratch { block, spare, .. } = scratch;
+    let [la, lb, lc, ld] = class.l;
+    let bra_size = in_kind::<V>(la, lb, kind, nc * nd, block, spare);
+    transpose::<V>(bra_size, nc * nd, block, spare);
+    in_kind::<V>(lc, ld, kind, bra_size, block, spare);
+}
+
+/// Lines up the primitives of four pairs. Shorter lists are filled up with zeros.
+fn gather(pairs: &ShellPairs, lanes: &[u32; LANES], into: &mut Vec<PrimitiveLanes>) {
+    let lists = lanes.map(|i| pairs.primitives(pairs.get(i)));
+    let longest = lists.iter().map(|list| list.len()).max().unwrap_or(0);
+    into.clear();
+    into.resize(longest, PrimitiveLanes::default());
+    for (lane, list) in lists.iter().enumerate() {
+        for (n, slot) in into.iter_mut().enumerate() {
+            let padding = PrimitivePair {
+                factor: 0.0,
+                ..list[0]
+            };
+            let primitive = list.get(n).unwrap_or(&padding);
+            slot.factor.0[lane] = primitive.factor;
+            slot.p.0[lane] = primitive.p;
+            for k in 0..3 {
+                slot.center[k].0[lane] = primitive.center[k];
+                slot.pa[k].0[lane] = primitive.pa[k];
+                slot.pb[k].0[lane] = primitive.pb[k];
+            }
+        }
+    }
+}
+
+/// The recurrence factors of a primitive quartet, its argument for the Boys function, and the
+/// factor in front of the integrals.
+#[inline(always)]
+fn combine<V: Vector>(bra: &PrimitiveLanes, ket: &PrimitiveLanes) -> (Primitive<V>, V, V) {
+    let (p, q) = (V::load(&bra.p), V::load(&ket.p));
+    let (one, half, zero) = (V::splat(1.0), V::splat(0.5), V::splat(0.0));
+    let inverse = one / (p + q);
+    let (rho_p, rho_q) = (q * inverse, p * inverse);
+    let pq = [0, 1, 2].map(|k| V::load(&bra.center[k]) - V::load(&ket.center[k]));
+    let distance_squared = pq[0].mul_add(pq[0], pq[1].mul_add(pq[1], pq[2] * pq[2]));
+    let t = p * rho_p * distance_squared;
+    let prefactor = V::load(&bra.factor) * V::load(&ket.factor) * inverse.sqrt();
+    let primitive = Primitive {
+        pa: [0, 1, 2].map(|k| V::load(&bra.pa[k])),
+        pb: [0, 1, 2].map(|k| V::load(&bra.pb[k])),
+        qc: [0, 1, 2].map(|k| V::load(&ket.pa[k])),
+        qd: [0, 1, 2].map(|k| V::load(&ket.pb[k])),
+        wp: pq.map(|x| zero - rho_p * x),
+        wq: pq.map(|x| rho_q * x),
+        half_p: half / p,
+        half_q: half / q,
+        half_pq: half * inverse,
+        rho_p,
+        rho_q,
+    };
+    (primitive, t, prefactor)
+}
+
+fn prepare_rys(class: &Class, scratch: &mut Scratch) {
+    let size: usize = class.l.iter().map(|l| l + 1).product();
+    for line in &mut scratch.lines {
+        line.resize(size * MAX_ROOTS, Lanes::default());
+    }
+}
+
+fn clear(block: &mut Vec<Lanes>, size: usize) {
+    block.clear();
+    block.resize(size, Lanes::default());
+}
+
+fn n_functions(l: u8, kind: AngularKind) -> usize {
+    match kind {
+        AngularKind::Cartesian => n_cart(l),
+        AngularKind::Spherical => n_sph(l),
+    }
+}
+
+/// Turns the rows of `block`, one for each pair of Cartesian functions of `l1` and `l2`, into
+/// normalized functions of the kind asked for. Returns the new number of rows.
+#[inline(always)]
+fn in_kind<V: Vector>(
+    l1: usize,
+    l2: usize,
+    kind: AngularKind,
+    width: usize,
+    block: &mut Vec<Lanes>,
+    spare: &mut Vec<Lanes>,
+) -> usize {
+    let n1 = n_cart(l1 as u8);
+    let m2 = n_functions(l2 as u8, kind);
+    if l2 > 1 {
+        transform::<V>(l2, kind, n1, width, block, spare);
+    }
+    if l1 > 1 {
+        transform::<V>(l1, kind, 1, m2 * width, block, spare);
+    }
+    n_functions(l1 as u8, kind) * m2
+}
+
+/// Transforms the middle index of `block`, which has `before` values ahead of it and `after`
+/// behind.
+#[inline(always)]
+fn transform<V: Vector>(
+    l: usize,
+    kind: AngularKind,
+    before: usize,
+    after: usize,
+    block: &mut Vec<Lanes>,
+    spare: &mut Vec<Lanes>,
+) {
+    let functions = &TRANSFORMS[l][usize::from(kind == AngularKind::Spherical)];
+    let size = n_cart(l as u8);
+    spare.resize(before * functions.len() * after, Lanes::default());
+    let outputs = spare.chunks_mut(functions.len() * after);
+    for (input, output) in block.chunks(size * after).zip(outputs) {
+        for (function, output) in functions.iter().zip(output.chunks_mut(after)) {
+            for (n, &(from, weight)) in function.iter().enumerate() {
+                let weight = V::splat(weight);
+                let input = &input[from * after..(from + 1) * after];
+                for (slot, value) in output.iter_mut().zip(input) {
+                    let value = V::load(value);
+                    let sum = if n == 0 {
+                        value * weight
+                    } else {
+                        value.mul_add(weight, V::load(slot))
+                    };
+                    sum.store(slot);
+                }
+            }
+        }
+    }
+    std::mem::swap(block, spare);
+}
+
+/// Cartesian functions and their weights.
+type Sum = Vec<(usize, f64)>;
+
+/// For each l and kind, every function as a sum of plain Cartesian ones.
+static TRANSFORMS: LazyLock<[[Vec<Sum>; 2]; L + 1]> = LazyLock::new(|| {
+    std::array::from_fn(|l| {
+        let l = l as u8;
+        let scale = cart_scale(l);
+        let cartesian = scale.iter().enumerate().map(|(i, &s)| vec![(i, s)]);
+        let spherical = cart_to_sph(l).chunks(n_cart(l)).map(|row| {
+            let terms = row.iter().zip(scale).map(|(weight, scale)| weight * scale);
+            terms.enumerate().filter(|&(_, w)| w != 0.0).collect()
+        });
+        [cartesian.collect(), spherical.collect()]
+    })
+});
+
+#[inline(always)]
+fn transpose<V: Vector>(
+    rows: usize,
+    columns: usize,
+    block: &mut Vec<Lanes>,
+    spare: &mut Vec<Lanes>,
+) {
+    if rows > 1 && columns > 1 {
+        spare.resize(rows * columns, Lanes::default());
+        for (j, output) in spare.chunks_mut(rows).enumerate() {
+            for (slot, value) in output.iter_mut().zip(block[j..].iter().step_by(columns)) {
+                V::load(value).store(slot);
+            }
+        }
+        std::mem::swap(block, spare);
+    }
+}
+
+/// Powers of x, y and z of a shell's Cartesian functions, in the order xx, xy, xz, yy, yz, zz.
+pub(crate) fn cartesian_powers(l: usize) -> Vec<[usize; 3]> {
+    (0..=l)
+        .rev()
+        .flat_map(|x| (0..=l - x).rev().map(move |y| [x, y, l - x - y]))
+        .collect()
+}
+
+const _: () = assert!(4 * L <= MAX_ORDER && 2 * L < MAX_ROOTS);

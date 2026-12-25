@@ -10,6 +10,7 @@ use meta_mol::Molecule;
 use rayon::prelude::*;
 
 use crate::boys;
+use crate::engine::cartesian_powers;
 
 /// Primitive pairs whose overlap factor is below exp(-60), about 1e-26, are left out.
 const NEGLIGIBLE_EXPONENT: f64 = 60.0;
@@ -417,15 +418,8 @@ struct Step {
 }
 
 /// Powers of x, y and z for each l, in the order xx, xy, xz, yy, yz, zz.
-static POWERS: LazyLock<Vec<Vec<[usize; 3]>>> = LazyLock::new(|| {
-    let shell = |l: usize| {
-        (0..=l)
-            .rev()
-            .flat_map(|x| (0..=l - x).rev().map(move |y| [x, y, l - x - y]))
-            .collect()
-    };
-    (0..=MAX_PAIR_L).map(shell).collect()
-});
+static POWERS: LazyLock<Vec<Vec<[usize; 3]>>> =
+    LazyLock::new(|| (0..=MAX_PAIR_L).map(cartesian_powers).collect());
 
 static STEPS: LazyLock<Vec<Vec<Step>>> = LazyLock::new(|| {
     let step = |&power: &[usize; 3]| {
