@@ -57,7 +57,7 @@ pub fn largest_difference(a: &Mat<f64>, b: &Mat<f64>) -> f64 {
     largest
 }
 
-fn fixture(name: &str) -> serde_json::Value {
+pub fn fixture(name: &str) -> serde_json::Value {
     let path = format!("{}/../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }

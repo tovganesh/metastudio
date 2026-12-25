@@ -101,6 +101,8 @@ pub enum ScfError {
         angular: usize,
         available: &'static [usize],
     },
+    #[error("there is no functional named '{name}'; {hint}")]
+    UnknownFunctional { name: String, hint: &'static str },
     #[error("{what}")]
     Unsupported { what: String },
     #[error(transparent)]
