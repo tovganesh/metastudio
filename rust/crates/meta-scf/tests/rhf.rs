@@ -296,6 +296,59 @@ fn unusable_guesses_are_refused() {
 }
 
 #[test]
+fn only_the_symmetric_part_of_a_guess_counts() {
+    let m = water();
+    let basis = load("6-31G*", &m, Cartesian);
+    let run = |guess: Mat<f64>| {
+        let options = ScfOptions::default();
+        run_hf(&m, &basis, Reference::Restricted, &options, Some(&[guess])).unwrap()
+    };
+    let guess = sad_density(&m, &basis).unwrap();
+    let skew = Mat::from_fn(basis.len(), basis.len(), |i, j| 0.1 * (i as f64 - j as f64));
+    let (even, odd) = (run(guess.clone()), run(guess + skew));
+    assert_abs_diff_eq!(even.energy, odd.energy, epsilon = 1e-9);
+    assert_eq!(even.iterations, odd.iterations);
+}
+
+#[test]
+fn basis_of_another_geometry_is_refused() {
+    let m = water();
+    let basis = load("6-31G*", &m, Cartesian);
+    let mut positions: Vec<[f64; 3]> = m.atoms().iter().map(|a| a.position).collect();
+    positions[1][0] += 0.1;
+    let moved = m.with_positions(&positions).unwrap();
+    assert!(matches!(
+        rhf(&moved, &basis),
+        Err(ScfError::Unsupported { .. })
+    ));
+    assert!(matches!(
+        sad_density(&moved, &basis),
+        Err(ScfError::Unsupported { .. })
+    ));
+    assert!(rhf(&moved, &basis.at(&moved)).is_ok());
+    // Fewer atoms than the basis set was made for.
+    let atom = molecule(&WATER[..1], 0, 1);
+    assert!(matches!(
+        rhf(&atom, &basis),
+        Err(ScfError::Unsupported { .. })
+    ));
+}
+
+#[test]
+fn empty_basis() {
+    let basis = BasisSet::from_shells(Vec::new(), Cartesian);
+    let error = rhf(&water(), &basis).err();
+    let expected = matches!(
+        error,
+        Some(ScfError::TooFewFunctions {
+            functions: 0,
+            electrons: 10
+        })
+    );
+    assert!(expected, "{error:?}");
+}
+
+#[test]
 fn restricted_triplet_is_rejected() {
     let m = molecule(&WATER, 0, 3);
     let error = rhf(&m, &load("6-31G*", &m, Cartesian)).err();

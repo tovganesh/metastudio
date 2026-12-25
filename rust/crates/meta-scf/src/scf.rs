@@ -6,7 +6,7 @@ use meta_ints::{kinetic, nuclear, overlap};
 use meta_mol::Molecule;
 
 use crate::diis::Diis;
-use crate::guess::{axial_density, sad_density};
+use crate::guess::{axial_density, check_centers, sad_density};
 use crate::jk::JkBuilder;
 use crate::method::{Reference, ScfError, ScfOptions, ScfResult, SpinState};
 use crate::orth::{is_finite, largest, orbital_gradient, orbitals, orthonormal, trace_of_product};
@@ -25,7 +25,7 @@ const DAMPING: f64 = 0.3;
 /// Computes the Hartree-Fock energy and orbitals of a molecule.
 ///
 /// `guess` is a density to start from: that of all electrons if restricted, otherwise alpha and
-/// beta. Runs on the threads of the current rayon pool.
+/// beta. The basis set must be the one for the present positions of the atoms. Runs on the threads of the current rayon pool.
 pub fn run_hf(
     m: &Molecule,
     basis: &BasisSet,
@@ -43,6 +43,7 @@ pub fn run_hf(
         Reference::Restricted => vec![alpha],
         Reference::Unrestricted => vec![alpha, beta],
     };
+    check_centers(m, basis)?;
     let overlap = overlap(basis);
     let x = orthonormal(overlap.as_ref(), o.overlap_cutoff)?;
     if alpha > x.ncols() {
@@ -126,7 +127,9 @@ fn starting_densities(
             quantity: "starting guess",
         });
     }
-    Ok(guess.to_vec())
+    // J and K rely on the symmetry.
+    let symmetric = |d: &Mat<f64>| Scale(0.5) * (d + d.transpose());
+    Ok(guess.iter().map(symmetric).collect())
 }
 
 /// What stays the same during the iterations.

@@ -33,6 +33,7 @@ pub(crate) fn axial_density(m: &Molecule, basis: &BasisSet) -> Result<Mat<f64>, 
 
 /// `axial` is the share of the functions with m = 0, relative to a spherical atom.
 fn atoms(m: &Molecule, basis: &BasisSet, axial: f64) -> Result<Mat<f64>, ScfError> {
+    check_centers(m, basis)?;
     let mut density = Mat::zeros(basis.len(), basis.len());
     let mut done: Vec<(Element, Vec<Shell>, Vec<Radial>)> = Vec::new();
     for (index, atom) in m.atoms().iter().enumerate() {
@@ -63,6 +64,22 @@ fn atoms(m: &Molecule, basis: &BasisSet, axial: f64) -> Result<Mat<f64>, ScfErro
         }
     }
     Ok(density)
+}
+
+/// Refuses a basis set made for another molecule or geometry, which would give a wrong energy.
+pub(crate) fn check_centers(m: &Molecule, basis: &BasisSet) -> Result<(), ScfError> {
+    let fits = |shell: &Shell| {
+        let atom = m.atoms().get(shell.atom);
+        atom.is_some_and(|atom| atom.position == shell.center)
+    };
+    if basis.shells().iter().all(fits) {
+        return Ok(());
+    }
+    Err(ScfError::Unsupported {
+        what: "the basis set was made for another molecule or geometry; load it again, or move \
+               it with BasisSet::at"
+            .to_string(),
+    })
 }
 
 /// Density of the shells with one angular momentum: the same for each of its functions, and
