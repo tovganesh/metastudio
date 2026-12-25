@@ -15,7 +15,6 @@ thiserror.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
-meta-basis.workspace = true
 meta-scf.workspace = true
 serde_json.workspace = true
 

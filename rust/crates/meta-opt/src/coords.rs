@@ -264,7 +264,7 @@ pub(crate) fn rms(values: &[f64]) -> f64 {
 }
 
 fn vectors(values: &[f64]) -> Vec<Vector> {
-    values.chunks_exact(3).map(|v| [v[0], v[1], v[2]]).collect()
+    values.as_chunks::<3>().0.to_vec()
 }
 
 fn neighbours(m: &Molecule) -> Vec<Vec<usize>> {
