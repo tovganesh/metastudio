@@ -57,6 +57,33 @@ pub fn largest_difference(a: &Mat<f64>, b: &Mat<f64>) -> f64 {
     largest
 }
 
+fn fixture(name: &str) -> serde_json::Value {
+    let path = format!("{}/../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// Points, weights and owners of a grid made by PySCF, and energies computed on it.
+pub struct GridFixture {
+    pub points: Vec<[f64; 3]>,
+    pub weights: Vec<f64>,
+    pub owner: Vec<u32>,
+    pub energies: Vec<(String, f64)>,
+}
+
+pub fn grid_fixture(name: &str) -> GridFixture {
+    let data = fixture(name);
+    let rows = data["points"].as_array().unwrap();
+    let energies = data["energies"].as_object().unwrap().iter();
+    GridFixture {
+        points: vectors(&data["points"]),
+        weights: rows.iter().map(|r| r[3].as_f64().unwrap()).collect(),
+        owner: rows.iter().map(|r| r[4].as_u64().unwrap() as u32).collect(),
+        energies: energies
+            .map(|(name, e)| (name.clone(), e.as_f64().unwrap()))
+            .collect(),
+    }
+}
+
 /// One calculation done with PySCF.
 pub struct Case {
     pub name: String,
@@ -78,9 +105,7 @@ fn vectors(value: &serde_json::Value) -> Vec<[f64; 3]> {
 
 /// All of `hf.json`.
 pub fn fixtures() -> Vec<Case> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/hf.json");
-    let text = std::fs::read_to_string(path).unwrap();
-    let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let data = fixture("hf.json");
     let cases = data["cases"].as_array().unwrap().iter();
     cases
         .map(|case| {

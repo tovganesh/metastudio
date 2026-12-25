@@ -96,6 +96,11 @@ pub enum ScfError {
     TooFewFunctions { functions: usize, electrons: usize },
     #[error("the {quantity} is not a finite number; check the geometry and the starting guess")]
     NotFinite { quantity: &'static str },
+    #[error("there is no angular grid of {angular} points; choose one of {available:?}")]
+    UnsupportedGrid {
+        angular: usize,
+        available: &'static [usize],
+    },
     #[error("{what}")]
     Unsupported { what: String },
     #[error(transparent)]

@@ -1,5 +1,6 @@
 //! Hartree-Fock energies and gradients.
 
+mod dft;
 mod diis;
 mod gradient;
 mod guess;
@@ -8,6 +9,7 @@ mod method;
 mod orth;
 mod scf;
 
+pub use dft::{Grid, GridSpec};
 pub use gradient::hf_gradient;
 pub use guess::sad_density;
 pub use jk::{JkBuilder, JkThresholds};
