@@ -309,14 +309,30 @@ fn failed_energies_shorten_the_step() {
     assert!((result.energy - steady.energy).abs() < 1e-5);
     assert_eq!(result.steps + 1, once.calls());
 
-    let from_third = Model::new(|call, m| match call {
-        1 | 2 => Ok(stretched(&springs, m)),
-        _ => Err(failure()),
+    let seen = std::sync::Mutex::new(Vec::new());
+    let from_third = Model::new(|call, m| {
+        seen.lock().unwrap().push(positions(m));
+        match call {
+            1 | 2 => Ok(stretched(&springs, m)),
+            _ => Err(failure()),
+        }
     });
     let error = run(&start, &from_third).unwrap_err();
     assert!(error.to_string().contains("the model gave up"), "{error}");
     assert!(matches!(error, OptError::Energy { step: 3, .. }));
     assert_eq!(from_third.calls(), 6);
+    let seen = seen.lock().unwrap();
+    let way = |to: usize| -> f64 {
+        let atoms = seen[1].iter().zip(&seen[to]);
+        atoms
+            .map(|(a, b)| distance(*a, *b).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    for call in 3..6 {
+        let ratio = way(call) / way(call - 1);
+        assert!((ratio - 0.5).abs() < 0.2, "{ratio}");
+    }
 
     let never = Model::new(|_, _| Err(failure()));
     let error = run(&start, &never).unwrap_err();

@@ -461,3 +461,65 @@ fn all_finite(v: &[[f64; 3]]) -> bool {
 fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0, |m, v| m.max(v.abs()))
 }
+
+#[cfg(test)]
+mod tests {
+    use meta_mol::read_xyz;
+
+    use super::*;
+
+    /// A search that has made one step, and the step it is to learn next.
+    fn search() -> (Search, Step) {
+        let text = include_str!("../tests/geometries/water.xyz");
+        let m = read_xyz(text, 0, 1).unwrap();
+        let positions: Vec<[f64; 3]> = m.atoms().iter().map(|a| a.position).collect();
+        let mut first = Step {
+            gradient: vec![[0.0; 3]; 3],
+            positions,
+            energy: -1.0,
+            surface: 0,
+        };
+        first.gradient[1] = [0.02, 0.01, 0.0];
+        let mut next = first.clone();
+        next.positions[1][0] += 0.05;
+        next.gradient[1] = [-0.03, 0.02, 0.0];
+        (
+            Search::new(&m, OptOptions::default(), first, Vec::new()),
+            next,
+        )
+    }
+
+    #[test]
+    fn only_lower_energies_become_the_best() {
+        for (energy, best) in [(-1.001, 1), (-1.0 + 5e-8, 1), (-0.999, 0)] {
+            let (mut search, mut next) = search();
+            let before = search.hessian.clone();
+            next.energy = energy;
+            search.learn(next, vec!["new".to_string()], None);
+            assert_eq!(search.best, best);
+            assert_eq!(search.best_warnings.len(), best);
+            // Also a bad step teaches something.
+            assert_ne!(search.hessian, before);
+        }
+    }
+
+    #[test]
+    fn nothing_is_learned_from_a_step_to_another_surface() {
+        let (mut search, mut next) = search();
+        let trial = search.trial();
+        let (hessian, trust) = (search.hessian.clone(), search.trust);
+        next.surface = 1;
+        next.energy = -0.9;
+        search.learn(next, Vec::new(), trial.as_ref());
+        assert_eq!((search.best, search.trust), (1, trust));
+        assert_eq!(search.hessian, hessian);
+        // Nor when the steps are gone through again.
+        search.change_to(suitable(&search.best_molecule()));
+        let m = search.best_molecule();
+        assert_eq!(
+            search.hessian,
+            model_hessian(&m, &Coordinates::new(&m)),
+            "learned from two surfaces"
+        );
+    }
+}
