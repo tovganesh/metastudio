@@ -16,6 +16,9 @@ pub struct Evaluation {
     pub energy: f64,
     pub gradient: Option<Vec<[f64; 3]>>,
     pub warnings: Vec<String>,
+    /// Energies with different numbers must not be compared, because the model has changed in
+    /// between, for example the fragments of an expansion. Otherwise always 0.
+    pub surface: u64,
 }
 
 /// Anything that gives a molecule an energy: Hartree-Fock, DFT, or a fragment expansion.

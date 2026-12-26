@@ -1,6 +1,6 @@
 """Compute the reference values in rust/fixtures with PySCF. See README.md.
 
-Usage: python make_fixtures.py {hf,dft,ri,grids,functionals,lebedev,timing,speed}...
+Usage: python make_fixtures.py {hf,dft,ri,opt,grids,functionals,lebedev,timing,speed}...
 """
 
 import json
@@ -9,6 +9,7 @@ import pathlib
 import platform
 import statistics
 import sys
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
 from math import cos, pi, radians, sin, sqrt
@@ -25,6 +26,7 @@ from scipy.linalg import expm
 RUST = pathlib.Path(__file__).resolve().parents[2]
 FIXTURES = RUST / "fixtures"
 BASIS_DATA = RUST / "crates/meta-basis/data"
+OPT_STARTS = RUST / "crates/meta-opt/tests/geometries"
 BENCHMARKS = RUST.parent / "metastudio/benchmarks/molecules"
 BOHR = 0.529177210903
 PROCESSES = 4
@@ -387,6 +389,149 @@ def make_ri():
     write("ri.json", {"about": {"units": UNITS, "method": note}, "cases": cases})
 
 
+# ---------------------------------------------------------------- geometry optimizations
+
+# The limits of meta-opt: largest and RMS gradient, largest and RMS step, in atomic units.
+OPT_LIMITS = (4.5e-4, 3e-4, 1.8e-3, 1.2e-3)
+# Every coordinate of a start is moved by up to this, in ångström, so that symmetry cannot hold a
+# molecule where the energy is not lowest.
+NUDGE = 0.05
+# Molecules whose start needs another seed than their place in the list.
+OPT_SEEDS = {}
+
+
+def shifted(atoms, x, y, z):
+    return [(s, (a + x, b + y, c + z)) for s, (a, b, c) in atoms]
+
+
+def opt_molecules():
+    """Name, source, atoms in ångström, charge, multiplicity."""
+    molecules = []
+    for path in sorted(OPT_STARTS.glob("*.xyz")):
+        _, title, *lines = path.read_text(encoding="utf-8").splitlines()
+        rows = [line.split() for line in lines]
+        atoms = [(s, tuple(float(v) for v in xyz)) for s, *xyz in rows]
+        molecules.append((path.stem, title.split(", ")[1], atoms, 0, 1))
+    water = [("O", (0.0, 0.0, 0.0)), ("H", (0.96, 0.0, 0.0)), ("H", (-0.24, 0.93, 0.0))]
+    dioxide = [("O", (-1.16, 0.0, 0.0)), ("C", (0.0, 0.0, 0.0)), ("O", (1.16, 0.0, 0.0))]
+    other = [("O", (0.0, 0.0, 0.0)), ("H", (0.7, 0.5, 0.45)), ("H", (-0.6, 0.6, 0.45))]
+    ring = [
+        (s, (1.7 * cos(t) + x, 1.7 * sin(t) + y, z))
+        for t in (0.0, 2 * pi / 3, 4 * pi / 3)
+        for s, (x, y, z) in [
+            ("O", (0.0, 0.0, 0.0)),
+            ("H", (0.96 * cos(t + 2.5), 0.96 * sin(t + 2.5), 0.0)),
+            ("H", (0.5 * cos(t), 0.5 * sin(t), 0.8 if t else -0.8)),
+        ]
+    ]
+    written = [
+        ("water-dimer", water + shifted(other, 2.95, 0.1, 0.0), 0, 1),
+        ("water-trimer", ring, 0, 1),
+        ("hf-dimer", planar([("F", 0, 0), ("H", 0.92, 0), ("F", 2.9, 0.3), ("H", 3.3, 1.1)]), 0, 1),
+        ("co2-water", dioxide + shifted(other, 0.2, 2.9, 0.0), 0, 1),
+        ("neon-water", [("Ne", (0.0, 0.0, 3.2))] + water, 0, 1),
+        ("hydronium", pyramidal("O", 1.0, 116), 1, 1),
+        ("methyl", pyramidal("C", 1.1, 112), 0, 2),
+        ("bent-hcn", planar([("H", 1.0, 0.5), ("C", 0, 0), ("N", -1.15, 0.1)]), 0, 1),
+    ]
+    return molecules + [(name, "written by hand", *rest) for name, *rest in written]
+
+
+def opt_case(job):
+    """An optimization with geomeTRIC, with energies from PySCF."""
+    import geometric.engine
+    import geometric.molecule
+    import geometric.optimize
+
+    seed, (name, source, atoms, charge, multiplicity) = job
+    lib.num_threads(1)
+    symbols = [s for s, _ in atoms]
+    x = np.array([p for _, p in atoms])
+    x += np.random.default_rng(OPT_SEEDS.get(name, seed)).uniform(-NUDGE, NUDGE, x.shape)
+    start = np.round(x / BOHR, 10)
+
+    def calculation(x, density=None):
+        mol = molecule((name, list(zip(symbols, x)), charge, multiplicity, "6-31G*", True))
+        method = (scf.UHF if mol.spin else scf.RHF)(mol)
+        method.conv_tol = 1e-10
+        method.kernel(density)
+        assert method.converged, name
+        return method
+
+    energies = []
+
+    class Engine(geometric.engine.Engine):
+        density = None
+
+        def calc_new(self, coords, dirname):
+            method = calculation(coords.reshape(-1, 3), self.density)
+            self.density = method.make_rdm1()
+            energies.append(method.e_tot)
+            return {"energy": method.e_tot, "gradient": method.nuc_grad_method().kernel().ravel()}
+
+    shape = geometric.molecule.Molecule()
+    shape.elem, shape.xyzs = symbols, [start * BOHR]
+    gmax, grms, dmax, drms = OPT_LIMITS
+    with tempfile.TemporaryDirectory() as folder:
+        progress = geometric.optimize.run_optimizer(
+            customengine=Engine(shape),
+            input=folder + "/in",
+            prefix=folder + "/out",
+            convergence_energy=1.0,  # no limit
+            convergence_gmax=gmax,
+            convergence_grms=grms,
+            convergence_dmax=dmax * BOHR,
+            convergence_drms=drms * BOHR,
+            maxiter=200,
+        )
+    final = progress.xyzs[-1] / BOHR
+    method = calculation(final)
+    n = len(symbols)
+    hessian = method.Hessian().kernel().transpose(0, 2, 1, 3).reshape(3 * n, 3 * n)
+    centered = final - final.mean(axis=0)
+    motions = [np.tile(e, n) for e in np.eye(3)]
+    motions += [np.cross(e, centered).ravel() for e in np.eye(3)]
+    u, size, _ = np.linalg.svd(np.array(motions).T, full_matrices=False)
+    u = u[:, size > 1e-2 * size[0]]
+    inner = np.eye(3 * n) - u @ u.T
+    # The rigid motions are moved out of the way.
+    lowest = np.linalg.eigvalsh(inner @ hessian @ inner + 10 * u @ u.T)[0]
+    row = {
+        "name": name,
+        "source": source,
+        "symbols": symbols,
+        "charge": charge,
+        "multiplicity": multiplicity,
+        "start": [[float(v) for v in p] for p in start],
+        "final": [[round(float(v), 8) for v in p] for p in final],
+        "evaluations": len(energies),
+        "energy": round(float(method.e_tot), 9),
+        "lowest_curvature": round(float(lowest), 6),
+    }
+    print(f"{name:18} {len(energies):3} {row['energy']:.8f} {lowest:.1e}", flush=True)
+    return row
+
+
+def make_opt():
+    import geometric
+
+    molecules = opt_molecules()
+    assert len(molecules) == 36
+    jobs = sorted(enumerate(molecules), key=lambda job: -len(job[1][2]))
+    with ProcessPoolExecutor(os.cpu_count() * 2 // 3) as pool:
+        rows = {row["name"]: row for row in pool.map(opt_case, jobs)}
+    for row in rows.values():
+        assert row["lowest_curvature"] > -1e-4, ("not a minimum; change its seed", row["name"])
+    about = {
+        "geometric": geometric.__version__,
+        "units": UNITS + ", hartree per square bohr",
+        "method": "HF/6-31G* with Cartesian functions",
+        "limits": OPT_LIMITS,
+        "starts": f"moved at random by up to {NUDGE} angstrom",
+    }
+    write("opt.json", {"about": about, "cases": [rows[m[0]] for m in molecules]})
+
+
 def make_grids():
     """Stores each grid, after checking that the stored form keeps the energies."""
     for name, atoms, multiplicity, table in [
@@ -560,6 +705,7 @@ COMMANDS = {
     "hf": make_hf,
     "dft": make_dft,
     "ri": make_ri,
+    "opt": make_opt,
     "grids": make_grids,
     "functionals": make_functionals,
     "lebedev": make_lebedev,

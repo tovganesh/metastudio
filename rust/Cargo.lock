@@ -919,6 +919,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "meta-opt"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "faer",
+ "meta-mol",
+ "meta-scf",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "meta-py"
 version = "0.1.0"
 dependencies = [
