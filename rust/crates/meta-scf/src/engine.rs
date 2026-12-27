@@ -125,6 +125,7 @@ impl EnergyModel for QmEngine {
             energy: record.energy,
             gradient: record.gradient,
             warnings: record.warnings,
+            surface: 0,
         })
     }
 }

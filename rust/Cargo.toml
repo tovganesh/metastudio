@@ -13,6 +13,7 @@ repository = "https://github.com/tovganesh/metastudio"
 meta-basis = { path = "crates/meta-basis" }
 meta-ints = { path = "crates/meta-ints" }
 meta-mol = { path = "crates/meta-mol" }
+meta-opt = { path = "crates/meta-opt" }
 meta-scf = { path = "crates/meta-scf" }
 clap = { version = "4.6", features = ["derive"] }
 faer = "0.24"

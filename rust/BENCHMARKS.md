@@ -86,6 +86,39 @@ with 20 threads. Whole calculations with `metastudio energy`, in seconds.
   well, but left-out integrals keep moving the energy by a few 1e-8 hartree, which is more than
   the threshold of 1e-8, until a full rebuild agrees.
 
+## Geometry optimization against geomeTRIC
+
+Evaluations of energy and gradient until convergence, at HF/6-31G(d), from the same starts and with
+the same four limits. Every start was moved at random by up to 0.05 Å. geomeTRIC 1.1.1 used energies
+from PySCF.
+
+| | Here | geomeTRIC |
+|---|---|---|
+| All 36 | 392 | 491 |
+| Without the methyl radical | 386 | 418 |
+
+| | Here | geomeTRIC | | Here | geomeTRIC | | Here | geomeTRIC |
+|---|---|---|---|---|---|---|---|---|
+| 2-butyne | 7 | 8 | ethylene-glycol | 8 | 10 | phosphoric-acid | 16 | 25 |
+| acetic-acid | 10 | 8 | formamide | 11 | 11 | propyne | 8 | 8 |
+| acetone | 11 | 12 | formic-acid | 11 | 10 | urea | 19 | 29 |
+| acetonitrile | 6 | 5 | furan | 12 | 11 | water | 6 | 5 |
+| acetylene | 8 | 7 | glycine | 11 | 12 | water-dimer | 27 | 27 |
+| alanine | 15 | 16 | hydrogen-cyanide | 6 | 5 | water-trimer | 19 | 19 |
+| ammonia | 4 | 5 | hydrogen-peroxide | 8 | 8 | hf-dimer | 10 | 10 |
+| benzene | 15 | 11 | ketene | 8 | 7 | co2-water | 28 | 26 |
+| butane | 8 | 9 | methanethiol | 6 | 9 | neon-water | 37 | 36 |
+| carbon-dioxide | 8 | 5 | methanol | 6 | 9 | hydronium | 5 | 10 |
+| cyclopropane | 6 | 9 | methylamine | 5 | 10 | methyl | 6 | 73 |
+| ethanol | 6 | 9 | norbornane | 7 | 11 | bent-hcn | 8 | 6 |
+
+- Energies agree within 2e-6 hartree, bond lengths within 0.001 Å and, for single molecules, bond
+  angles within 0.3°. Neon with water is not compared: Hartree-Fock hardly binds it.
+- The two look at different steps to decide on convergence. geomeTRIC takes the last step, this
+  program the next one, which it then does not make. That saves about one evaluation.
+- The geometries compared are true minima: their second derivatives, from PySCF, show no direction
+  in which the energy falls.
+
 ## The speed gate again, with the finished engine
 
 As in the first two tables, α-tocopherol RHF/6-31G(d) with 8 threads in the same container. One
