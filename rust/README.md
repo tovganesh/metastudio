@@ -1,9 +1,9 @@
 # MeTA Studio in Rust
 
 The current version of MeTA Studio, written from the ground up. So far it is a quantum chemistry
-engine: Hartree-Fock and density functional energies and gradients, from the command line, from
-Python, and as Rust libraries. The geometry optimizer, the molecular tailoring approach and the
-desktop application come next; the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md)
+engine: Hartree-Fock and density functional energies, gradients and optimized geometries, from the
+command line, from Python, and as Rust libraries. The molecular tailoring approach and the desktop
+application come next; the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md)
 describes them.
 
 ## Use
@@ -15,10 +15,15 @@ folder:
 cargo build --release -p meta-cli
 target/release/metastudio energy water.xyz --method b3lyp5 --basis "6-31G*"
 target/release/metastudio gradient water.xyz --method hf --basis cc-pvtz --json out.json
+target/release/metastudio optimize ethanol.xyz --method hf --basis "6-31G*"
 ```
 
 `metastudio energy --help` lists the options. A calculation that fails prints the reason, and no
 energy. The JSON file records every setting next to the results.
+
+`optimize` writes the final geometry to `ethanol-opt.xyz` and every step to `ethanol-opt.jsonl`,
+beside the input. If it is stopped or runs out of steps, the same command with `--resume` goes on
+where it was; `--max-steps` counts the earlier steps too. Neither file is ever overwritten.
 
 For Python 3.10 or later:
 
@@ -34,6 +39,11 @@ r = ms.QM(method="hf", basis="6-31g*").gradient(mol)
 r.energy     # hartree
 r.gradient   # NumPy array, hartree/bohr
 r.record     # dictionary of all settings and results
+
+r = ms.QM(method="hf", basis="6-31g*").optimize(mol, history="water.jsonl")
+r.steps, r.energy
+r.molecule.positions             # NumPy array, ångström
+r.molecule.to_file("water-opt.xyz")
 ```
 
 Failures raise `metastudio.CalculationError`. Set `RAYON_NUM_THREADS` to limit the threads.
@@ -46,7 +56,7 @@ orbitals and densities on a grid, and cube files.
 | | |
 |---|---|
 | Methods | Hartree-Fock (`hf`), `svwn5`, `pbe`, `pbe0`, `b3lyp5`, `b3lyp-rpa`; restricted for singlets, otherwise unrestricted |
-| Results | Energy, analytic gradient, dipole, Mulliken charges; from Rust also orbitals, density and electrostatic potential on a grid |
+| Results | Energy, analytic gradient, geometry of lowest energy, dipole, Mulliken charges; from Rust also orbitals, density and electrostatic potential on a grid |
 | Basis sets | STO-3G, 3-21G, the 6-31G and 6-311G families, cc-pVDZ, cc-pVTZ, def2-SVP, def2-TZVP |
 | Elements | At most H to Kr, all electrons; each basis set has its own range |
 | Files | XYZ, SDF and MOL (V2000), in ångström |
@@ -71,6 +81,12 @@ Checked against [PySCF](https://pyscf.org) 2.15.1, whose results are stored in `
 | Density-fitted energies, 4 cases | 1e-7 hartree |
 | Gradients, the same molecules, and finite differences | 1e-6 hartree/bohr |
 
+Optimized geometries were compared with those of [geomeTRIC](https://github.com/leeping/geomeTRIC)
+1.1.1 for 36 molecules, ions and clusters at HF/6-31G(d). Energies agree within 2e-6 hartree and
+bond lengths within 0.001 Å. It took 393 evaluations of the energy and gradient, geomeTRIC 491, or
+387 and 418 without the methyl radical, where geomeTRIC needs very many. Neon with water was left
+out of the comparison of results, because Hartree-Fock hardly binds it.
+
 The default grid has fewer points than the one used for that comparison. For water it changes
 energies by up to 2e-5 hartree.
 
@@ -87,6 +103,8 @@ one run of each program on 25 December 2026:
 This is one molecule and one basis set; others may compare differently. Density functionals were
 not compared with PySCF for speed.
 
+Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 threads, in one run.
+
 [BENCHMARKS.md](BENCHMARKS.md) has the details.
 
 ## Known limits
@@ -96,7 +114,12 @@ not compared with PySCF for speed.
 - No gradients with density fitting, or for g functions.
 - An SCF finds a solution near its starting guess. For difficult open shells that need not be the
   lowest one.
-- In Python, Ctrl+C takes effect only when the calculation has ended.
+- An optimization finds a minimum near the start, not the lowest one. A symmetric start can end at
+  a point that is not a minimum, as flat urea does. Move the atoms a little if in doubt; checking
+  needs second derivatives, which come later.
+- No constraints, transition states or periodic systems.
+- In Python, Ctrl+C takes effect only when the calculation has ended, or the present step of an
+  optimization.
 - The potential on a grid is computed point by point and is slow for large molecules.
 
 ## Development
@@ -107,6 +130,7 @@ not compared with PySCF for speed.
 | `meta-basis` | Basis sets |
 | `meta-ints` | Integrals and their derivatives; `codegen` writes the kernels during the build |
 | `meta-scf` | SCF, functionals, gradients, properties, the engine |
+| `meta-opt` | Geometry optimization with any energy model |
 | `meta-cli` | The `metastudio` command |
 | `meta-py` | The `metastudio` Python package |
 

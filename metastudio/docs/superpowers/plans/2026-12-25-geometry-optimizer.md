@@ -104,18 +104,18 @@ Energies agreed within 4e-7 hartree everywhere. What it settled:
 | `Rotation { atoms, reference, axis: usize, scale }` | Component of the rotation vector from the reference to the present positions, times scale |
 | `Direction { first, last, axis, scale }` | unit(x_last − x_first) · axis, times scale; the rotation of a linear fragment |
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `values_are_right`: distance 2 for atoms at 0 and 2 on z; angle π/2; torsions of +60° and −60° built from coordinates keep their signs; out-of-plane is 0 for flat CH3 and changes sign when the center passes through the plane; rotating a water molecule by 0.3 rad about z gives a rotation vector (0, 0, 0.3) within 1e-12, and by 1e-9 rad gives 1e-9 without `NaN`.
   - `derivatives_equal_finite_differences`: for every variant at 20 geometries from a fixed seed, central differences with 1e-5 bohr agree within 1e-8. Include an angle at 170°, a torsion at 179.99°, and a rotation at exactly the reference.
   - `torsion_differences_wrap`: `difference(3.1, -3.1)` is 6.2 − 2π within 1e-12.
 
-- [ ] **Step 2:** Run `cargo test --release -p meta-opt`. Expected: FAIL, nothing implemented.
+- [x] **Step 2:** Run `cargo test --release -p meta-opt`. Expected: FAIL, nothing implemented.
 
-- [ ] **Step 3: Implement.** Derivatives are analytic. For `Rotation`, build the 4×4 quaternion matrix F of Coutsias et al. (doi:10.1002/jcc.20110) from the centered positions. With q its eigenvector of the largest eigenvalue λ₀, chosen with q₀ ≥ 0, the rotation vector is 2·atan2(|q⃗|, q₀)·q⃗/|q⃗|, and dq = Σ_k v_k (v_kᵀ dF q)/(λ₀ − λ_k) over the other eigenvectors. Below |q⃗| = 1e-6 use the limit 2q⃗.
+- [x] **Step 3: Implement.** Derivatives are analytic. For `Rotation`, build the 4×4 quaternion matrix F of Coutsias et al. (doi:10.1002/jcc.20110) from the centered positions. With q its eigenvector of the largest eigenvalue λ₀, chosen with q₀ ≥ 0, the rotation vector is 2·atan2(|q⃗|, q₀)·q⃗/|q⃗|, and dq = Σ_k v_k (v_kᵀ dF q)/(λ₀ − λ_k) over the other eigenvectors. Below |q⃗| = 1e-6 use the limit 2q⃗.
 
-- [ ] **Step 4:** Run the tests. Expected: pass.
-- [ ] **Step 5:** Commit: `add internal coordinates`.
+- [x] **Step 4:** Run the tests. Expected: pass.
+- [x] **Step 5:** Commit: `add internal coordinates`.
 
 ### Task 2: Choosing coordinates and moving atoms
 
@@ -143,7 +143,7 @@ Rules:
 - **Stale** means that an ordinary angle, or one inside a torsion, has passed 175°, that a linear bend has come below 155°, or that a `Rotation` has turned by more than 2 rad.
 - **`move_by`** repeats x ← x + B⁺(dq − (q(x) − q(x₀))) until the RMS change is below 1e-7 bohr, at most 25 times. It returns `None` if any atom ends up more than 1 bohr away, a change more than doubles, or the last change is above 1e-4.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `coordinate_sets_are_complete`: water, ammonia, planar CH3, formaldehyde, CO2, HCN, acetylene, propyne, 2-butyne, benzene, norbornane, water dimer, HF dimer, CO2 with water, neon with water.
   - `butyne_with_bends_on_both_sides_of_175_is_complete`: bends of 173.7° and 175.3°, rank 24.
@@ -152,10 +152,10 @@ Rules:
   - `impossible_moves_are_refused`: a step of 50 along one bond of water returns `None`.
   - `both_file_formats_agree`: ethanol from SDF and from XYZ gives the same primitives.
 
-- [ ] **Step 2:** Run `cargo test --release -p meta-opt coords`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Use faer's SVD for B⁺ and the rank.
-- [ ] **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add coordinate selection and moves`.
+- [x] **Step 2:** Run `cargo test --release -p meta-opt coords`. Expected: FAIL.
+- [x] **Step 3:** Implement. Use faer's SVD for B⁺ and the rank.
+- [x] **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add coordinate selection and moves`.
 
 ### Task 3: Model Hessian and trust-radius step
 
@@ -170,7 +170,7 @@ Rules:
 - **`propose`** works in the space spanned by the columns of B B⁺ with eigenvalue 1. It takes the rational-function step (Banerjee et al., doi:10.1021/j100247a015), −(H − λ)⁻¹g with λ the lowest eigenvalue of the matrix [[H, g], [gᵀ, 0]]. If this is longer than the trust radius, lower λ by bisection until the length matches.
 - **`next_trust`**: ratio = actual/predicted. Below 0.25: a quarter of the step length, at least 1e-3. Above 0.75 with a step longer than 0.8 of the radius: double, up to `largest`. Energy changes under 1e-7 hartree are noise and leave it as it is.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `updated_hessian_reproduces_the_last_step`: H dq = dg within 1e-10 when no damping applies.
   - `updated_hessian_stays_positive`: 50 updates from a fixed seed, some with negative curvature.
@@ -179,8 +179,8 @@ Rules:
   - `trust_follows_the_ratio`: one case for each rule above.
   - `model_hessian_has_known_values`: H2 at 1.4 bohr gives 0.35·exp(1 − 1.4/(R+R)), with R from `Element`.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add model Hessian and trust-radius step`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add model Hessian and trust-radius step`.
 
 ### Task 4: The optimizer
 
@@ -225,7 +225,7 @@ The loop, from the best geometry so far:
 
 If `is_complete` is false at the start, use Cartesian coordinates from the beginning. A single atom returns after one evaluation.
 
-- [ ] **Step 1: Write the failing tests.** Model potentials are small structs in the test file that implement `EnergyModel`; HF/STO-3G is used where a molecule is named.
+- [x] **Step 1: Write the failing tests.** Model potentials are small structs in the test file that implement `EnergyModel`; HF/STO-3G is used where a molecule is named.
 
   - `water_reaches_its_minimum`: from 1.1 Å and 95°, the energy equals −74.9659 hartree within 1e-4; starting again from the result takes 1 evaluation.
   - `butyne_with_nearly_linear_bends_converges`: the case of Review Focus 1, at most 14 evaluations.
@@ -242,10 +242,10 @@ If `is_complete` is false at the start, use Cartesian coordinates from the begin
   - `continuing_equals_not_stopping`: 4 steps, then the rest from `earlier`, gives the same energy within 1e-9 and the same number of evaluations in all. (A model potential, so that the energies repeat exactly.)
   - `rigid_motion_does_not_matter`: ethanol rotated and moved takes the same number of evaluations, and gives the same energy within 1e-8.
 
-- [ ] **Step 2:** Run `cargo test --release -p meta-opt --test optimizer`. Expected: FAIL. If PySCF gives another energy than −74.9659 for the water minimum, correct the test before implementing.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the tests of the whole workspace. Expected: pass, with no more than 10 s added.
-- [ ] **Step 5:** Commit: `add the geometry optimizer`.
+- [x] **Step 2:** Run `cargo test --release -p meta-opt --test optimizer`. Expected: FAIL. If PySCF gives another energy than −74.9659 for the water minimum, correct the test before implementing.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run the tests of the whole workspace. Expected: pass, with no more than 10 s added.
+- [x] **Step 5:** Commit: `add the geometry optimizer`.
 
 ### Task 5: Comparison with geomeTRIC, and PR 1
 
@@ -259,9 +259,9 @@ The 36 molecules, at HF/6-31G(d):
 - Written in the script: water dimer and trimer, HF dimer, CO2 with water, neon with water, H3O⁺, CH3 radical, bent HCN.
 - **Every start is nudged:** each coordinate moves by a uniform random amount up to 0.05 Å from a fixed seed. Without this, flat urea stays flat.
 
-- [ ] **Step 1:** Add `geometric==1.1.1` to the Dockerfile and an `opt` command to the script. It uses PySCF for energies, and the four limits of this plan converted to geomeTRIC's units (its step limits are in ångström, and it looks at the step just taken). It stops if a final geometry has a vibrational eigenvalue below −1e-4 hartree/bohr², because then it is not a minimum. If one does, change that molecule's seed, not the check.
-- [ ] **Step 2:** Make `opt.json`. In the trial this took about 4 minutes on 14 processors, without the vibrations.
-- [ ] **Step 3: Write the acceptance test** `same_minima_as_geometric`, `#[ignore]`:
+- [x] **Step 1:** Add `geometric==1.1.1` to the Dockerfile and an `opt` command to the script. It uses PySCF for energies, and the four limits of this plan converted to geomeTRIC's units (its step limits are in ångström, and it looks at the step just taken). It stops if a final geometry has a vibrational eigenvalue below −1e-4 hartree/bohr², because then it is not a minimum. If one does, change that molecule's seed, not the check.
+- [x] **Step 2:** Make `opt.json`. In the trial this took about 4 minutes on 14 processors, without the vibrations.
+- [x] **Step 3: Write the acceptance test** `same_minima_as_geometric`, `#[ignore]`:
 
   - every energy within 2e-6 hartree of the reference;
   - every bond length within 0.001 Å and, for single molecules, every bond angle within 0.3°. Between separate molecules, energies only: those surfaces are too flat to compare distances;
@@ -271,11 +271,11 @@ The 36 molecules, at HF/6-31G(d):
 
   The test prints both counts for every molecule.
 
-- [ ] **Step 4:** Add the everyday test `small_molecules_match`: water, ammonia, methanol, HCN, formamide and water dimer from `opt.json`, with the same rules.
-- [ ] **Step 5:** Run `cargo test --release -p meta-opt -- --include-ignored`. Expected: pass. If the count fails, look at the steps of the worst molecule before touching any constant, and never tune on a single molecule.
-- [ ] **Step 6:** Put the table of counts in `rust/BENCHMARKS.md`.
-- [ ] **Step 7:** Break the code on purpose in a scratch copy (the sign of a torsion, the damping, the projection of rigid motion, the check of a move, the halving after a failure) and confirm that a test notices each. Strengthen tests that do not.
-- [ ] **Step 8:** Commit: `compare the optimizer with geomeTRIC`. Open **PR 1**.
+- [x] **Step 4:** Add the everyday test `small_molecules_match`: water, ammonia, methanol, HCN, formamide and water dimer from `opt.json`, with the same rules.
+- [x] **Step 5:** Run `cargo test --release -p meta-opt -- --include-ignored`. Expected: pass. If the count fails, look at the steps of the worst molecule before touching any constant, and never tune on a single molecule.
+- [x] **Step 6:** Put the table of counts in `rust/BENCHMARKS.md`.
+- [x] **Step 7:** Break the code on purpose in a scratch copy (the sign of a torsion, the damping, the projection of rigid motion, the check of a move, the halving after a failure) and confirm that a test notices each. Strengthen tests that do not.
+- [x] **Step 8:** Commit: `compare the optimizer with geomeTRIC`. Open **PR 1**.
 
 ### Task 6: Saving, resuming, and reusing the density
 
@@ -307,7 +307,7 @@ impl QmEngine {
 - **`resume` compares** model, symbols, charge and multiplicity, and returns `Mismatch` naming what differs. A different program version is allowed.
 - **`ReusingEngine`** keeps the last converged densities behind a `Mutex` and passes them to `run_scf` if the atoms' elements, charge and multiplicity are the same. If the SCF fails with them, it runs once more from the usual start. It also keeps the last `RunRecord`: `last_record() -> Option<RunRecord>`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `steps_survive_the_file`: all numbers identical after writing and reading.
   - `cut_off_last_line_is_dropped`; `damaged_line_is_named`; `existing_file_is_not_overwritten`.
@@ -316,8 +316,8 @@ impl QmEngine {
   - `density_reuse_keeps_the_energy`: water, OH radical and PBE water, moved by 0.05 bohr: within 1e-8 hartree of a fresh run, in fewer iterations for water.
   - `bad_density_is_not_fatal`: after a calculation on one geometry, a very different one of the same molecule still gives the fresh energy within 1e-7.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `save and resume optimizations`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `save and resume optimizations`.
 
 ### Task 7: Command line and Python
 
@@ -349,7 +349,7 @@ r.molecule.to_file("out.xyz")
 - `--density-fitting` is refused before anything is computed, as for `gradient`.
 - `to_file` writes XYZ only and refuses other endings.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - Command line, water HF/STO-3G: exit 0; the XYZ file reads back to the energy printed, within 1e-7; the history has as many steps as the table; a second run is refused and leaves both files unchanged.
   - `--max-steps 2`: exit 1, a message that suggests `--resume`; with `--resume` it finishes, and the numbering of steps goes on.
@@ -357,21 +357,21 @@ r.molecule.to_file("out.xyz")
   - `--density-fitting`: exit 1 and no files written.
   - Python: the energy equals the command line's within 1e-8; `positions` has shape (3, 3); `CalculationError` for `max_steps=2`; a resumed run finishes.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Run the workspace and Python tests. Expected: pass.
-- [ ] **Step 5:** Commit: `add optimization to the command line and Python`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Run the workspace and Python tests. Expected: pass.
+- [x] **Step 5:** Commit: `add optimization to the command line and Python`.
 
 ### Task 8: A large molecule, documentation, and PR 2
 
 **Files:** Modify `rust/README.md`, `rust/BENCHMARKS.md`, this plan's checkboxes.
 
-- [ ] **Step 1:** Optimize α-tocopherol from `metastudio/benchmarks/molecules/alpha-tocopherol.sdf` at HF/STO-3G with `metastudio optimize`, in the background. Record evaluations, time, first and last energy, and the time in the optimizer itself, which must be under 5% of the whole. Stop it once with half the steps done and resume it, to try that at full size.
-- [ ] **Step 2:** Put the figures in `rust/BENCHMARKS.md`, with the number of runs and the machine. If it takes more than 150 evaluations, find out why before opening the PR; this is the molecule MTA will be judged on.
-- [ ] **Step 3:** Update `rust/README.md`: usage, resuming, the comparison with geomeTRIC, `meta-opt` in the table of crates. Known limits to add:
+- [x] **Step 1:** Optimize α-tocopherol from `metastudio/benchmarks/molecules/alpha-tocopherol.sdf` at HF/STO-3G with `metastudio optimize`, in the background. Record evaluations, time, first and last energy, and the time in the optimizer itself, which must be under 5% of the whole. Stop it once with half the steps done and resume it, to try that at full size.
+- [x] **Step 2:** Put the figures in `rust/BENCHMARKS.md`, with the number of runs and the machine. If it takes more than 150 evaluations, find out why before opening the PR; this is the molecule MTA will be judged on.
+- [x] **Step 3:** Update `rust/README.md`: usage, resuming, the comparison with geomeTRIC, `meta-opt` in the table of crates. Known limits to add:
   - It finds a minimum near the start, not the lowest one.
   - A symmetric start can end at a point that is not a minimum, as flat urea does. Nudge the atoms if in doubt; checking needs second derivatives, which come later.
   - No constraints, transition states or periodic systems.
-- [ ] **Step 4:** Run everything: workspace tests, ignored tests, portable SIMD, Python, `cargo fmt --check`, clippy with `-D warnings`. Expected: pass.
-- [ ] **Step 5:** Commit: `document the optimizer`. Open **PR 2**.
+- [x] **Step 4:** Run everything: workspace tests, ignored tests, portable SIMD, Python, `cargo fmt --check`, clippy with `-D warnings`. Expected: pass.
+- [x] **Step 5:** Commit: `document the optimizer`. Open **PR 2**.
 
 ---
 

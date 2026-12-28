@@ -159,3 +159,82 @@ fn methods_by_name() {
         "{vague}"
     );
 }
+
+#[test]
+fn density_reuse_keeps_the_energy() {
+    let hydroxyl = molecule(&[("O", [0.0; 3]), ("H", [0.0, 0.0, 1.8331])], 0, 2);
+    let pbe = Theory::parse("pbe", GridSpec::DEFAULT).unwrap();
+    for (m, theory) in [
+        (water(), Theory::HartreeFock),
+        (hydroxyl, Theory::HartreeFock),
+        (water(), pbe),
+    ] {
+        let engine = QmEngine::new(theory, "6-31G*");
+        let mut positions: Vec<[f64; 3]> = m.atoms().iter().map(|a| a.position).collect();
+        positions[1][0] += 0.05;
+        positions[1][1] -= 0.05;
+        let moved = m.with_positions(&positions).unwrap();
+        let fresh = engine.run(&moved, Need::Gradient).unwrap();
+
+        let reusing = engine.reusing_density();
+        reusing.evaluate(&m, Need::Gradient).unwrap();
+        let e = reusing.evaluate(&moved, Need::Gradient).unwrap();
+        assert_abs_diff_eq!(e.energy, fresh.energy, epsilon = 1e-8);
+        let record = reusing.record_at(&moved).unwrap();
+        assert_eq!((record.energy, &record.gradient), (e.energy, &e.gradient));
+        assert!(
+            record.iterations < fresh.iterations,
+            "{} {}",
+            record.iterations,
+            fresh.iterations
+        );
+        // A geometry that was not the last is computed.
+        let first = reusing.record_at(&m).unwrap();
+        assert_eq!(first.atoms[1].position, m.atoms()[1].position);
+        assert!(first.gradient.is_some());
+    }
+}
+
+#[test]
+fn bad_density_is_not_fatal() {
+    let engine = hartree_fock("6-31G*");
+    let mut positions: Vec<[f64; 3]> = water().atoms().iter().map(|a| a.position).collect();
+    positions[1] = [-1.0, -2.4, 1.0];
+    let bent = water().with_positions(&positions).unwrap();
+    let reusing = engine.clone().reusing_density();
+    reusing.evaluate(&bent, Need::Gradient).unwrap();
+    let e = reusing.evaluate(&water(), Need::Energy).unwrap();
+    assert_abs_diff_eq!(e.energy, -75.9747482612, epsilon = 1e-7);
+    // Nor is another molecule, with a density of another size, or another spin.
+    let cation = molecule(&common::WATER, 1, 2);
+    for m in [molecule(&[("He", [0.0; 3])], 0, 1), cation] {
+        let fresh = engine.run(&m, Need::Energy).unwrap();
+        let e = reusing.evaluate(&m, Need::Energy).unwrap();
+        assert_abs_diff_eq!(e.energy, fresh.energy, epsilon = 1e-7);
+    }
+}
+
+#[test]
+fn the_label_names_what_changes_the_energy() {
+    let engine = hartree_fock("6-31g(d)");
+    let label = engine.label(&water()).unwrap();
+    for part in ["method hf", "basis 6-31G*", "cartesian", "restricted"] {
+        assert!(label.contains(part), "{label}");
+    }
+    let changed = |change: &dyn Fn(&mut QmEngine)| {
+        let mut other = engine.clone();
+        change(&mut other);
+        other.label(&water()).unwrap() != label
+    };
+    assert!(changed(&|e| e.kind = Some(AngularKind::Spherical)));
+    assert!(changed(&|e| e.reference = Some(Reference::Unrestricted)));
+    assert!(changed(&|e| e.options.density_fitting = true));
+    assert!(changed(&|e| e.options.energy_tol = 1e-6));
+    assert!(changed(&|e| e.options.gradient_tol = 1e-4));
+    assert!(changed(&|e| e.options.overlap_cutoff = 1e-4));
+    assert!(changed(&|e| e.options.thresholds.coulomb *= 10.0));
+    assert!(changed(&|e| e.options.thresholds.exchange *= 10.0));
+    assert!(!changed(&|e| e.options.max_iter = 7));
+    assert!(!changed(&|e| e.kind = Some(AngularKind::Cartesian)));
+    assert!(hartree_fock("nonsense").label(&water()).is_err());
+}

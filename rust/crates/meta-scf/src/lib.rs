@@ -13,7 +13,7 @@ mod ri;
 mod scf;
 
 pub use dft::{Functional, Grid, GridSpec, XcInput, XcMatrix, XcOutput, evaluate, xc_matrix};
-pub use engine::{AtomRecord, GridRecord, QmEngine, RunRecord, ThresholdRecord};
+pub use engine::{AtomRecord, GridRecord, QmEngine, ReusingEngine, RunRecord, ThresholdRecord};
 pub use gradient::{gradient, hf_gradient};
 pub use guess::sad_density;
 pub use jk::{JkBuilder, JkThresholds};
