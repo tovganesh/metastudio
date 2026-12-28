@@ -19,4 +19,6 @@ pub enum OptError {
     BadOptions(String),
     #[error("cannot continue the earlier run: {0}")]
     Mismatch(String),
+    #[error("cannot use {path}: {message}")]
+    File { path: String, message: String },
 }

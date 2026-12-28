@@ -5,6 +5,7 @@
 mod coords;
 mod error;
 mod hessian;
+mod history;
 mod optimizer;
 mod primitive;
 #[cfg(test)]
@@ -13,4 +14,5 @@ mod step;
 mod vector;
 
 pub use error::OptError;
+pub use history::{Header, History, optimize_with_history};
 pub use optimizer::{Limits, OptOptions, Optimized, Progress, Step, optimize};

@@ -1,7 +1,9 @@
 //! The engine as an energy model, and the record of what it did.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
+use faer::Mat;
 use meta_basis::{AngularKind, BasisSet};
 use meta_mol::{EnergyModel, Evaluation, ModelError, Molecule, Need};
 use serde::{Deserialize, Serialize};
@@ -37,17 +39,79 @@ impl QmEngine {
 
     /// Runs a calculation on the threads of the current rayon pool.
     pub fn run(&self, m: &Molecule, need: Need) -> Result<RunRecord, ScfError> {
+        self.run_from(m, need, None).map(|(record, _)| record)
+    }
+
+    /// Everything that changes the energy of a molecule, separated by "; ".
+    pub fn label(&self, m: &Molecule) -> Result<String, ScfError> {
+        let basis = BasisSet::load(&self.basis, m, self.kind)?;
+        let o = &self.options;
+        let grid = match self.theory {
+            Theory::HartreeFock => "no grid".to_string(),
+            Theory::Dft { grid, .. } => format!(
+                "grid of {} by {} points{}",
+                grid.radial,
+                grid.angular,
+                if grid.prune { ", pruned" } else { "" }
+            ),
+        };
+        Ok([
+            format!("method {}", self.theory.name()),
+            format!("basis {}", basis.name()),
+            format!("{} functions", kind_name(basis.kind())),
+            format!("{} orbitals", reference_name(self.reference_for(m))),
+            grid,
+            if o.density_fitting {
+                format!("density fitting with {FITTING_SET}")
+            } else {
+                "no density fitting".to_string()
+            },
+            format!(
+                "thresholds {:e} {:e} {:e} {:e} {:e}",
+                o.energy_tol,
+                o.gradient_tol,
+                o.thresholds.coulomb,
+                o.thresholds.exchange,
+                o.overlap_cutoff
+            ),
+        ]
+        .join("; "))
+    }
+
+    /// An energy model for many similar geometries of a molecule.
+    pub fn reusing_density(self) -> ReusingEngine {
+        ReusingEngine {
+            engine: self,
+            last: Mutex::new(None),
+        }
+    }
+
+    fn reference_for(&self, m: &Molecule) -> Reference {
+        self.reference.unwrap_or(match m.multiplicity() {
+            1 => Reference::Restricted,
+            _ => Reference::Unrestricted,
+        })
+    }
+
+    /// Also returns the densities. If the SCF fails with those given, it starts as usual.
+    fn run_from(
+        &self,
+        m: &Molecule,
+        need: Need,
+        guess: Option<&[Mat<f64>]>,
+    ) -> Result<(RunRecord, Vec<Mat<f64>>), ScfError> {
         let start = Instant::now();
         let o = &self.options;
         if o.density_fitting && need == Need::Gradient {
             return Err(no_fitted_gradient());
         }
         let basis = BasisSet::load(&self.basis, m, self.kind)?;
-        let reference = self.reference.unwrap_or(match m.multiplicity() {
-            1 => Reference::Restricted,
-            _ => Reference::Unrestricted,
-        });
-        let result = run_scf(m, &basis, &self.theory, reference, o, None)?;
+        let reference = self.reference_for(m);
+        let scf = |guess| run_scf(m, &basis, &self.theory, reference, o, guess);
+        let result = match guess {
+            Some(_) => scf(guess).or_else(|_| scf(None))?,
+            None => scf(None)?,
+        };
         let gradient = match need {
             Need::Energy => None,
             Need::Gradient => Some(gradient(m, &basis, &self.theory, &result)?),
@@ -71,7 +135,7 @@ impl QmEngine {
         if result.density_fitted {
             approximations.push(format!("Coulomb by density fitting with {FITTING_SET}"));
         }
-        Ok(RunRecord {
+        let record = RunRecord {
             program: "MeTA Studio".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             units: "bohr, hartree, electron charge".to_string(),
@@ -80,17 +144,9 @@ impl QmEngine {
             multiplicity: m.multiplicity(),
             method: self.theory.name().to_string(),
             functional,
-            reference: match reference {
-                Reference::Restricted => "restricted",
-                Reference::Unrestricted => "unrestricted",
-            }
-            .to_string(),
+            reference: reference_name(reference).to_string(),
             basis: basis.name().to_string(),
-            kind: match basis.kind() {
-                AngularKind::Cartesian => "cartesian",
-                AngularKind::Spherical => "spherical",
-            }
-            .to_string(),
+            kind: kind_name(basis.kind()).to_string(),
             functions: basis.len(),
             grid,
             thresholds: ThresholdRecord {
@@ -111,22 +167,107 @@ impl QmEngine {
             charges: mulliken_charges(m, &basis, &result),
             warnings: result.warnings,
             wall_seconds: start.elapsed().as_secs_f64(),
-        })
+        };
+        let densities = result.spins.into_iter().map(|spin| spin.density);
+        Ok((record, densities.collect()))
+    }
+}
+
+fn reference_name(reference: Reference) -> &'static str {
+    match reference {
+        Reference::Restricted => "restricted",
+        Reference::Unrestricted => "unrestricted",
+    }
+}
+
+fn kind_name(kind: AngularKind) -> &'static str {
+    match kind {
+        AngularKind::Cartesian => "cartesian",
+        AngularKind::Spherical => "spherical",
     }
 }
 
 impl EnergyModel for QmEngine {
     fn evaluate(&self, m: &Molecule, need: Need) -> Result<Evaluation, ModelError> {
-        let record = self.run(m, need).map_err(|error| ModelError {
-            message: error.to_string(),
-            source: Some(Box::new(error)),
-        })?;
-        Ok(Evaluation {
-            energy: record.energy,
-            gradient: record.gradient,
-            warnings: record.warnings,
-            surface: 0,
-        })
+        evaluation(self.run(m, need))
+    }
+}
+
+fn evaluation(result: Result<RunRecord, ScfError>) -> Result<Evaluation, ModelError> {
+    let record = result.map_err(|error| ModelError {
+        message: error.to_string(),
+        source: Some(Box::new(error)),
+    })?;
+    Ok(Evaluation {
+        energy: record.energy,
+        gradient: record.gradient,
+        warnings: record.warnings,
+        surface: 0,
+    })
+}
+
+/// A [`QmEngine`] that starts from the densities of its last calculation, which saves iterations
+/// when the atoms have moved little.
+#[derive(Debug)]
+pub struct ReusingEngine {
+    engine: QmEngine,
+    last: Mutex<Option<Last>>,
+}
+
+/// The last calculation that converged.
+#[derive(Debug)]
+struct Last {
+    molecule: Molecule,
+    densities: Vec<Mat<f64>>,
+    record: RunRecord,
+}
+
+impl ReusingEngine {
+    /// As [`QmEngine::run`], from the last densities if they are for the same atoms, charge and
+    /// multiplicity.
+    pub fn run(&self, m: &Molecule, need: Need) -> Result<RunRecord, ScfError> {
+        let guess = self.with_last(|last| {
+            let last = last.as_ref().filter(|last| same_kind(&last.molecule, m));
+            last.map(|last| last.densities.clone())
+        });
+        let (record, densities) = self.engine.run_from(m, need, guess.as_deref())?;
+        self.with_last(|last| {
+            *last = Some(Last {
+                molecule: m.clone(),
+                densities,
+                record: record.clone(),
+            });
+        });
+        Ok(record)
+    }
+
+    /// The energy and gradient of a geometry, without a calculation if it was the last one.
+    pub fn record_at(&self, m: &Molecule) -> Result<RunRecord, ScfError> {
+        let known = self.with_last(|last| {
+            let last = last.as_ref().filter(|last| last.molecule == *m);
+            last.map(|last| last.record.clone())
+        });
+        match known.filter(|record| record.gradient.is_some()) {
+            Some(record) => Ok(record),
+            None => self.run(m, Need::Gradient),
+        }
+    }
+
+    fn with_last<T>(&self, f: impl FnOnce(&mut Option<Last>) -> T) -> T {
+        // It is only ever replaced as a whole, so a panic elsewhere cannot have damaged it.
+        f(&mut self.last.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Whether the molecules differ in nothing but the positions of the atoms.
+fn same_kind(a: &Molecule, b: &Molecule) -> bool {
+    let elements = |m: &Molecule| m.atoms().iter().map(|a| a.element).collect::<Vec<_>>();
+    (a.charge(), a.multiplicity()) == (b.charge(), b.multiplicity()) && elements(a) == elements(b)
+}
+
+impl EnergyModel for ReusingEngine {
+    fn evaluate(&self, m: &Molecule, need: Need) -> Result<Evaluation, ModelError> {
+        evaluation(self.run(m, need))
     }
 }
 
@@ -190,4 +331,24 @@ pub struct ThresholdRecord {
     pub coulomb: f64,
     pub exchange: f64,
     pub overlap: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use meta_mol::read_xyz;
+
+    use super::*;
+
+    #[test]
+    fn useless_densities_are_replaced_by_the_usual_start() {
+        let m = read_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+        let engine = QmEngine::new(Theory::HartreeFock, "STO-3G").reusing_density();
+        let good = engine.run(&m, Need::Energy).unwrap();
+        for density in [Mat::full(2, 2, f64::NAN), Mat::zeros(5, 5)] {
+            engine.with_last(|last| last.as_mut().unwrap().densities = vec![density]);
+            let again = engine.run(&m, Need::Energy).unwrap();
+            assert!((again.energy - good.energy).abs() < 1e-12);
+            assert_eq!(again.iterations, good.iterations);
+        }
+    }
 }
