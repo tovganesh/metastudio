@@ -95,8 +95,8 @@ from PySCF.
 
 | | Here | geomeTRIC |
 |---|---|---|
-| All 36 | 392 | 491 |
-| Without the methyl radical | 386 | 418 |
+| All 36 | 393 | 491 |
+| Without the methyl radical | 387 | 418 |
 
 | | Here | geomeTRIC | | Here | geomeTRIC | | Here | geomeTRIC |
 |---|---|---|---|---|---|---|---|---|
@@ -104,11 +104,11 @@ from PySCF.
 | acetic-acid | 10 | 8 | formamide | 11 | 11 | propyne | 8 | 8 |
 | acetone | 11 | 12 | formic-acid | 11 | 10 | urea | 19 | 29 |
 | acetonitrile | 6 | 5 | furan | 12 | 11 | water | 6 | 5 |
-| acetylene | 8 | 7 | glycine | 11 | 12 | water-dimer | 27 | 27 |
+| acetylene | 8 | 7 | glycine | 11 | 12 | water-dimer | 28 | 27 |
 | alanine | 15 | 16 | hydrogen-cyanide | 6 | 5 | water-trimer | 19 | 19 |
 | ammonia | 4 | 5 | hydrogen-peroxide | 8 | 8 | hf-dimer | 10 | 10 |
-| benzene | 15 | 11 | ketene | 8 | 7 | co2-water | 28 | 26 |
-| butane | 8 | 9 | methanethiol | 6 | 9 | neon-water | 37 | 36 |
+| benzene | 15 | 11 | ketene | 8 | 7 | co2-water | 29 | 26 |
+| butane | 7 | 9 | methanethiol | 6 | 9 | neon-water | 37 | 36 |
 | carbon-dioxide | 8 | 5 | methanol | 6 | 9 | hydronium | 5 | 10 |
 | cyclopropane | 6 | 9 | methylamine | 5 | 10 | methyl | 6 | 73 |
 | ethanol | 6 | 9 | norbornane | 7 | 11 | bent-hcn | 8 | 6 |
@@ -119,6 +119,24 @@ from PySCF.
   program the next one, which it then does not make. That saves about one evaluation.
 - The geometries compared are true minima: their second derivatives, from PySCF, show no direction
   in which the energy falls.
+
+## Optimizing a large molecule
+
+α-tocopherol (81 atoms) at HF/STO-3G from its PubChem conformer, with `metastudio optimize` and
+8 threads, directly on Windows on the Intel i9-13900H. One run.
+
+| | |
+|---|---|
+| Evaluations of energy and gradient | 32 |
+| Time | 936 s |
+| Of that, the optimizer itself | about 8 s, 0.9% |
+| First energy, hartree | −1261.71424328 |
+| Last energy, hartree | −1261.77879194 |
+
+A second run was killed after 16 steps and continued with `--resume`. It also took 32 steps in all,
+and ended with the same energy within 1e-9 hartree and all distances within 2e-5 bohr. The time of
+the optimizer itself is that of going through the finished history file again, without the one
+calculation that this makes.
 
 ## The speed gate again, with the finished engine
 

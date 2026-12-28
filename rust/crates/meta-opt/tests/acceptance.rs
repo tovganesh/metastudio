@@ -62,7 +62,7 @@ fn compare(case: &Case) -> (usize, Vec<String>) {
         position,
     });
     let start = Molecule::new(atoms.collect(), case.charge, case.multiplicity).unwrap();
-    let model = QmEngine::new(Theory::HartreeFock, "6-31G*");
+    let model = QmEngine::new(Theory::HartreeFock, "6-31G*").reusing_density();
     let go_on = &mut |_: &Progress| ControlFlow::Continue(());
     let result = match optimize(&start, &model, &OptOptions::default(), Vec::new(), go_on) {
         Ok(result) => result,
