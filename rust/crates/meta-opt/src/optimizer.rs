@@ -70,6 +70,8 @@ pub struct Progress<'a> {
     /// Counted from 1, which is the starting geometry.
     pub number: usize,
     pub step: &'a Step,
+    /// Of the energy since the step before.
+    pub change: Option<f64>,
     /// Of this step.
     pub max_gradient: f64,
     pub rms_gradient: f64,
@@ -127,6 +129,7 @@ pub fn optimize(
             let progress = Progress {
                 number,
                 step,
+                change: (number > 1).then(|| step.energy - search.steps[number - 2].energy),
                 max_gradient: largest(gradient),
                 rms_gradient: rms(gradient),
                 max_step: trial.as_ref().map_or(f64::INFINITY, |t| t.max_step),

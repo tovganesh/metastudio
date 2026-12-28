@@ -1,11 +1,13 @@
 //! The `metastudio` command.
 
-use std::path::PathBuf;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use meta_basis::AngularKind;
-use meta_mol::{Need, read_file};
+use meta_mol::{Molecule, Need, read_file, write_file};
+use meta_opt::{Header, OptError, OptOptions, Progress, optimize_with_history};
 use meta_scf::{GridSpec, QmEngine, RunRecord, ScfOptions, Theory};
 
 /// Debye in one atomic unit of dipole moment.
@@ -25,6 +27,8 @@ enum Command {
     Energy(Options),
     /// Compute the energy and its derivative with respect to the positions of the atoms
     Gradient(Options),
+    /// Find the geometry of lowest energy near the given one
+    Optimize(OptimizeOptions),
 }
 
 #[derive(Args)]
@@ -66,12 +70,31 @@ struct Options {
     json: Option<PathBuf>,
 }
 
+#[derive(Args)]
+struct OptimizeOptions {
+    #[command(flatten)]
+    options: Options,
+    /// Final geometry, an .xyz file [default: ethanol-opt.xyz for ethanol.sdf, beside it]
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Every step, to go on from later [default: ethanol-opt.jsonl for ethanol.sdf, beside it]
+    #[arg(long)]
+    history: Option<PathBuf>,
+    /// Go on with the run in the history file
+    #[arg(long)]
+    resume: bool,
+    /// Most energies computed, with those before --resume
+    #[arg(long, default_value_t = OptOptions::default().max_steps)]
+    max_steps: usize,
+}
+
 fn main() -> ExitCode {
-    let (options, need) = match Cli::parse().command {
-        Command::Energy(options) => (options, Need::Energy),
-        Command::Gradient(options) => (options, Need::Gradient),
+    let result = match Cli::parse().command {
+        Command::Energy(options) => run(&options, Need::Energy),
+        Command::Gradient(options) => run(&options, Need::Gradient),
+        Command::Optimize(options) => optimize(&options),
     };
-    match run(&options, need) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("error: {message}");
@@ -81,6 +104,14 @@ fn main() -> ExitCode {
 }
 
 fn run(options: &Options, need: Need) -> Result<(), String> {
+    let (molecule, engine) = prepare(options)?;
+    let record = engine.run(&molecule, need).map_err(|e| e.to_string())?;
+    show(&record);
+    save(&record, options)
+}
+
+/// Reads the molecule and the settings.
+fn prepare(options: &Options) -> Result<(Molecule, QmEngine), String> {
     let grid = if options.fine_grid {
         GridSpec::FINE
     } else {
@@ -108,14 +139,124 @@ fn run(options: &Options, need: Need) -> Result<(), String> {
             .build_global()
             .map_err(|e| e.to_string())?;
     }
-    let record = engine.run(&molecule, need).map_err(|e| e.to_string())?;
-    show(&record);
+    Ok((molecule, engine))
+}
+
+fn save(record: &RunRecord, options: &Options) -> Result<(), String> {
     if let Some(path) = &options.json {
-        let text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(record).map_err(|e| e.to_string())?;
         std::fs::write(path, text + "\n")
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     Ok(())
+}
+
+fn optimize(o: &OptimizeOptions) -> Result<(), String> {
+    let (molecule, engine) = prepare(&o.options)?;
+    let beside = |ending: &str| {
+        let stem = o.options.file.file_stem().unwrap_or_default();
+        let name = format!("{}-opt.{ending}", stem.to_string_lossy());
+        o.options.file.with_file_name(name)
+    };
+    let out = o.out.clone().unwrap_or_else(|| beside("xyz"));
+    let history = o.history.clone().unwrap_or_else(|| beside("jsonl"));
+    check_files(&out, &history, o.options.json.as_deref())?;
+    if !o.resume && history.exists() {
+        let history = history.display();
+        return Err(format!(
+            "{history} exists already; go on with that run with --resume, or choose another \
+             name with --history"
+        ));
+    }
+
+    let label = engine.label(&molecule).map_err(|e| e.to_string())?;
+    let engine = engine.reusing_density();
+    let header = Header::new(&molecule, &label);
+    let options = OptOptions {
+        max_steps: o.max_steps,
+        ..OptOptions::default()
+    };
+    let mut first = true;
+    let watch = &mut |progress: &Progress| {
+        if first {
+            println!("Step        Energy      change   gradient max/rms      step max/rms");
+        }
+        first = false;
+        show_step(progress);
+        ControlFlow::Continue(())
+    };
+    let run = optimize_with_history(
+        &molecule, &engine, &header, &options, &history, o.resume, watch,
+    );
+    let result = run.map_err(|error| match error {
+        OptError::NotConverged { .. } => {
+            format!("{error}; to go on, use --resume with a larger --max-steps")
+        }
+        _ => error.to_string(),
+    })?;
+    let mut record = engine
+        .record_at(&result.molecule)
+        .map_err(|e| e.to_string())?;
+    for warning in result.warnings {
+        if !record.warnings.contains(&warning) {
+            record.warnings.push(warning);
+        }
+    }
+
+    // It may have appeared during the run.
+    let written = refuse_existing(&out).and_then(|()| {
+        let comment = format!(
+            "energy {:.8} hartree, method {}, basis {}, charge {}, multiplicity {}",
+            record.energy, record.method, record.basis, record.charge, record.multiplicity
+        );
+        write_file(&out, &result.molecule, &comment).map_err(|e| e.to_string())
+    });
+    println!("\nOptimized in {} steps", result.steps);
+    if written.is_ok() {
+        println!("Geometry    {}", out.display());
+    }
+    println!("History     {}\n", history.display());
+    show(&record);
+    save(&record, &o.options)?;
+    written
+}
+
+/// Finds what would go wrong with the files only at the end of a long run.
+fn check_files(out: &Path, history: &Path, json: Option<&Path>) -> Result<(), String> {
+    let ending = out.extension().unwrap_or_default();
+    if !ending.eq_ignore_ascii_case("xyz") {
+        return Err(format!("{} must end in .xyz", out.display()));
+    }
+    let files = [Some(out), Some(history), json];
+    let files: Vec<&Path> = files.into_iter().flatten().collect();
+    for (i, file) in files.iter().enumerate() {
+        if files[..i].contains(file) {
+            return Err(format!("{} cannot be used for two files", file.display()));
+        }
+        let folder = file.parent().filter(|f| !f.as_os_str().is_empty());
+        if let Some(folder) = folder.filter(|f| !f.is_dir()) {
+            return Err(format!("there is no folder {}", folder.display()));
+        }
+    }
+    refuse_existing(out)
+}
+
+fn refuse_existing(out: &Path) -> Result<(), String> {
+    if out.exists() {
+        let out = out.display();
+        return Err(format!(
+            "{out} exists already; move it, or choose another name with --out"
+        ));
+    }
+    Ok(())
+}
+
+fn show_step(p: &Progress) {
+    let change = p.change.map_or(String::new(), |c| format!("{c:.2e}"));
+    println!(
+        "{:4} {:15.8} {change:>10}   {:9.2e} {:9.2e}  {:9.2e} {:9.2e}",
+        p.number, p.step.energy, p.max_gradient, p.rms_gradient, p.max_step, p.rms_step
+    );
 }
 
 fn show(record: &RunRecord) {

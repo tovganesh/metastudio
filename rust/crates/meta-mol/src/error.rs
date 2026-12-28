@@ -11,6 +11,8 @@ pub enum MolError {
     Unreadable { path: String, message: String },
     #[error("cannot tell the format of {path}; name the file .xyz, .sdf or .mol")]
     UnknownFormat { path: String },
+    #[error("cannot write {path}: {message}")]
+    Unwritable { path: String, message: String },
     #[error("line {line}: {message}")]
     Parse { line: usize, message: String },
     #[error(

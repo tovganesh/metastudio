@@ -891,6 +891,7 @@ dependencies = [
  "clap",
  "meta-basis",
  "meta-mol",
+ "meta-opt",
  "meta-scf",
  "rayon",
  "serde_json",
@@ -937,6 +938,7 @@ version = "0.1.0"
 dependencies = [
  "meta-basis",
  "meta-mol",
+ "meta-opt",
  "meta-scf",
  "pyo3",
  "serde_json",

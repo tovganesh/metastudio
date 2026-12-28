@@ -33,6 +33,21 @@ pub fn read_file(
     read(&text, charge, multiplicity)
 }
 
+/// Writes an XYZ file, replacing one that exists. Its name must end in .xyz.
+pub fn write_file(path: &Path, m: &Molecule, comment: &str) -> Result<(), MolError> {
+    let failed = |message: String| MolError::Unwritable {
+        path: path.display().to_string(),
+        message,
+    };
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("xyz"))
+    {
+        return Err(failed("only .xyz files can be written".to_string()));
+    }
+    std::fs::write(path, write_xyz(m, comment)).map_err(|error| failed(error.to_string()))
+}
+
 /// An error at a line counted from 0, reported counted from 1.
 fn parse_error(index: usize, message: impl Into<String>) -> MolError {
     MolError::Parse {

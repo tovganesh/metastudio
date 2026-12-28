@@ -1,6 +1,7 @@
 """The Python package against the values that the Rust tests use."""
 
 import json
+import signal
 import threading
 import time
 
@@ -90,3 +91,55 @@ def test_other_threads_run_meanwhile(water):
     # With the lock held there would be no tick until the end.
     assert len(during) > 10
     assert max(np.diff(during)) < 0.5 * (span[1] - span[0])
+
+
+def test_molecule_contents_and_files(water, tmp_path):
+    molecule = ms.Molecule.from_file(water)
+    assert molecule.symbols == ["O", "H", "H"]
+    assert molecule.positions.shape == (3, 3)
+    assert abs(molecule.positions[1, 0] - 0.866811766563) < 1e-11
+    molecule.to_file(tmp_path / "copy.xyz")
+    copy = ms.Molecule.from_file(tmp_path / "copy.xyz")
+    assert np.abs(copy.positions - molecule.positions).max() < 1e-11
+    with pytest.raises(ms.CalculationError, match="xyz"):
+        molecule.to_file(tmp_path / "copy.sdf")
+    with pytest.raises(ms.CalculationError, match="none"):
+        molecule.to_file(tmp_path / "none" / "copy.xyz")
+
+
+def test_optimization(water, tmp_path):
+    molecule = ms.Molecule.from_file(water)
+    engine = ms.QM("hf", "sto-3g")
+    result = engine.optimize(molecule)
+    # The command's tests have the same value.
+    assert abs(result.energy - -74.9659012) < 1e-6
+    assert result.steps > 2
+    assert result.molecule.positions.shape == (3, 3)
+    assert result.record["energy"] == result.energy
+    assert np.abs(result.record["gradient"]).max() < 4.5e-4
+    assert abs(engine.energy(result.molecule).energy - result.energy) < 1e-8
+    assert list(tmp_path.iterdir()) == [water]
+
+
+def test_optimization_that_is_continued(water, tmp_path):
+    molecule = ms.Molecule.from_file(water)
+    engine = ms.QM("hf", "sto-3g")
+    history = tmp_path / "water.jsonl"
+    with pytest.raises(ms.CalculationError, match="2 steps"):
+        engine.optimize(molecule, history=history, max_steps=2)
+    with pytest.raises(ms.CalculationError, match="exists"):
+        engine.optimize(molecule, history=history)
+    result = engine.optimize(molecule, history=history, resume=True)
+    assert result.steps == engine.optimize(molecule).steps
+    assert len(history.read_text().splitlines()) == result.steps + 1
+    with pytest.raises(ValueError, match="history"):
+        engine.optimize(molecule, resume=True)
+
+
+def test_an_optimization_can_be_interrupted(water):
+    molecule = ms.Molecule.from_file(water)
+    engine = ms.QM("pbe0", "cc-pvtz", fine_grid=True)
+    # As Ctrl-C does.
+    threading.Timer(0.3, signal.raise_signal, [signal.SIGINT]).start()
+    with pytest.raises(KeyboardInterrupt):
+        engine.optimize(molecule)
