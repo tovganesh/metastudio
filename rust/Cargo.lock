@@ -920,6 +920,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "meta-mta"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "meta-mol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "meta-opt"
 version = "0.1.0"
 dependencies = [
