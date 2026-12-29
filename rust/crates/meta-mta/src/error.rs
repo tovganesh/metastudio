@@ -1,3 +1,4 @@
+use meta_mol::MolError;
 use thiserror::Error;
 
 /// Why a molecule cannot be divided as asked.
@@ -28,4 +29,10 @@ pub enum MtaError {
     SplitUnit { kept: usize, removed: usize },
     #[error("a fragment has atom {}, but the molecule has only {atoms}", atom + 1)]
     NoSuchAtom { atom: usize, atoms: usize },
+    #[error("R-goodness must be a positive number, such as 4 Å")]
+    BadGoodness,
+    #[error("cannot use the fragments in the file: {0}")]
+    File(String),
+    #[error(transparent)]
+    Molecule(#[from] MolError),
 }

@@ -6,6 +6,7 @@
 mod atoms;
 mod caps;
 mod error;
+mod fragmenter;
 mod goodness;
 #[cfg(test)]
 mod samples;
@@ -16,6 +17,7 @@ mod units;
 pub use atoms::AtomSet;
 pub use caps::Cap;
 pub use error::MtaError;
+pub use fragmenter::{FragmentLimits, Fragmenter, SphereFragmenter, relative_cost};
 pub use goodness::Goodness;
 pub use set::FragmentSet;
 pub use signs::{Term, check_counts, signed_terms};

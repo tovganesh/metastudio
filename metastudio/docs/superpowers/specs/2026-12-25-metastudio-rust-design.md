@@ -202,6 +202,7 @@ The molecule is first grouped into units that are never split:
 
 - each heavy atom with its hydrogens;
 - atoms joined by a double, triple or aromatic bond;
+- an oxygen or sulfur with only one neighbour, with that neighbour, as in carboxylate, nitro and sulfone groups;
 - rings of up to 8 atoms, with fused rings kept together.
 
 A fragment is a set of units. Any overlap of fragments is then also a set of units, so every cut, including those in overlap fragments, is at a single bond outside small rings. Large rings such as cyclodextrin can still be cut.

@@ -6,7 +6,8 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use meta_basis::AngularKind;
-use meta_mol::{Molecule, Need, read_file, write_file};
+use meta_mol::{BOHR_IN_ANGSTROM, Molecule, Need, read_file, write_file};
+use meta_mta::{FragmentLimits, FragmentSet, Fragmenter, SphereFragmenter, relative_cost};
 use meta_opt::{Header, OptError, OptOptions, Progress, optimize_with_history};
 use meta_scf::{GridSpec, QmEngine, RunRecord, ScfOptions, Theory};
 
@@ -29,6 +30,8 @@ enum Command {
     Gradient(Options),
     /// Find the geometry of lowest energy near the given one
     Optimize(OptimizeOptions),
+    /// Divide a large molecule into overlapping fragments, for the molecular tailoring approach
+    Fragment(FragmentOptions),
 }
 
 #[derive(Args)]
@@ -88,11 +91,33 @@ struct OptimizeOptions {
     max_steps: usize,
 }
 
+#[derive(Args)]
+struct FragmentOptions {
+    /// Molecule: an .xyz, .sdf or .mol file
+    file: PathBuf,
+    /// How far around every atom some fragment must reach, in ångström
+    #[arg(long, default_value_t = 4.0, allow_negative_numbers = true)]
+    goodness: f64,
+    /// Most atoms in a fragment, without caps [default: the number expected to be fastest]
+    #[arg(long)]
+    max_atoms: Option<usize>,
+    /// Total charge [default: the file's, or 0]
+    #[arg(long, allow_negative_numbers = true)]
+    charge: Option<i32>,
+    /// Number of unpaired electrons plus 1
+    #[arg(long, default_value_t = 1)]
+    multiplicity: u32,
+    /// Also write the fragments to this file, as JSON
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Energy(options) => run(&options, Need::Energy),
         Command::Gradient(options) => run(&options, Need::Gradient),
         Command::Optimize(options) => optimize(&options),
+        Command::Fragment(options) => fragment(&options),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -221,6 +246,28 @@ fn optimize(o: &OptimizeOptions) -> Result<(), String> {
     written
 }
 
+fn fragment(o: &FragmentOptions) -> Result<(), String> {
+    if let Some(out) = &o.out {
+        refuse_existing(out)?;
+    }
+    let molecule = read_file(&o.file, o.charge, o.multiplicity)
+        .and_then(Molecule::with_connectivity)
+        .map_err(|e| e.to_string())?;
+    let limits = FragmentLimits {
+        goodness: o.goodness / BOHR_IN_ANGSTROM,
+        most_atoms: o.max_atoms,
+    };
+    let fragments = SphereFragmenter
+        .fragment(&molecule, &limits)
+        .map_err(|e| e.to_string())?;
+    if let Some(out) = &o.out {
+        std::fs::write(out, fragments.to_json(&molecule))
+            .map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    }
+    show_fragments(&molecule, &fragments);
+    Ok(())
+}
+
 /// Finds what would go wrong with the files only at the end of a long run.
 fn check_files(out: &Path, history: &Path, json: Option<&Path>) -> Result<(), String> {
     let ending = out.extension().unwrap_or_default();
@@ -249,6 +296,58 @@ fn refuse_existing(out: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn show_fragments(m: &Molecule, fragments: &FragmentSet) {
+    let cost = relative_cost(m, fragments);
+    if cost > 1.0 {
+        eprintln!(
+            "warning: these fragments are expected to take longer than the whole molecule; ask \
+             for a lower R-goodness, or compute it without fragments"
+        );
+    }
+    let mains = fragments.mains();
+    let goodness = fragments.goodness(m);
+    if goodness.lowest.is_finite() {
+        let sizes = mains.iter().map(|f| f.len());
+        let (least, most) = (sizes.clone().min(), sizes.max());
+        println!(
+            "Fragments   {}, of {} to {} atoms",
+            mains.len(),
+            least.unwrap_or(0),
+            most.unwrap_or(0)
+        );
+    } else {
+        println!("Fragments   1, the whole molecule");
+    }
+    println!("Terms       {}", fragments.terms().len());
+    if goodness.lowest.is_finite() {
+        let atom = goodness.each.iter().position(|&r| r == goodness.lowest);
+        println!(
+            "R-goodness  {:.2} Å at atom {}; {:.2} Å without pendant atoms",
+            goodness.lowest * BOHR_IN_ANGSTROM,
+            atom.unwrap_or(0) + 1,
+            goodness.lowest_without_pendant * BOHR_IN_ANGSTROM
+        );
+    } else {
+        println!("R-goodness  unlimited");
+    }
+    println!("Cost        about {cost:.2} of the whole molecule");
+    println!("\nTerm  Sign  Atoms  Caps");
+    for (k, (term, caps)) in fragments.terms().iter().zip(fragments.caps()).enumerate() {
+        let part = if mains.contains(&term.atoms) {
+            "fragment"
+        } else {
+            "overlap"
+        };
+        println!(
+            "{:4} {:+5} {:6} {:5}  {part}",
+            k + 1,
+            term.coefficient,
+            term.atoms.len(),
+            caps.len()
+        );
+    }
 }
 
 fn show_step(p: &Progress) {

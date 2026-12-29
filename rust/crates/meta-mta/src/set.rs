@@ -1,9 +1,13 @@
 //! Fragments that have passed every check.
 
 use meta_mol::{BOHR_IN_ANGSTROM, Molecule};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::caps::distance;
-use crate::{AtomSet, Cap, Goodness, MtaError, Term, Units, check_counts, signed_terms};
+use crate::{
+    AtomSet, Cap, Goodness, MtaError, Term, Units, check_counts, relative_cost, signed_terms,
+};
 
 /// Two caps closer than this, in bohr, clash.
 const CLASH: f64 = 1.2 / BOHR_IN_ANGSTROM;
@@ -87,6 +91,8 @@ impl FragmentSet {
         &self.caps
     }
 
+    /// At this geometry. Which atoms are pendant is known only if the molecule has its
+    /// [connectivity](Molecule::with_connectivity).
     pub fn goodness(&self, m: &Molecule) -> Goodness {
         Goodness::new(m, &self.mains)
     }
@@ -115,6 +121,73 @@ impl FragmentSet {
         hash
     }
 
+    /// The fragments as a file, with atoms counted from 1. Each fragment has a line of its own,
+    /// so that people can edit it.
+    pub fn to_json(&self, m: &Molecule) -> String {
+        let json = |value: Value| value.to_string();
+        let atoms = |set: &AtomSet| set.iter().map(|atom| atom + 1).collect::<Vec<_>>();
+        let fragments = self.mains.iter().map(|main| json(json!(atoms(main))));
+        let terms = self.terms.iter().map(|t| {
+            let atoms = json(json!(atoms(&t.atoms)));
+            format!("{{\"coefficient\": {}, \"atoms\": {atoms}}}", t.coefficient)
+        });
+        // One fragment that holds everything has no limit, which JSON cannot express.
+        let angstrom = |r: f64| json(json!(r.is_finite().then_some(r * BOHR_IN_ANGSTROM)));
+        let goodness = self.goodness(m);
+        let entries = [
+            ("symbols", json(json!(symbols(m).collect::<Vec<_>>()))),
+            ("fragments", one_per_line(fragments)),
+            ("terms", one_per_line(terms)),
+            ("goodness_angstrom", angstrom(goodness.lowest)),
+            (
+                "goodness_without_pendant_angstrom",
+                angstrom(goodness.lowest_without_pendant),
+            ),
+            ("relative_cost", json(json!(relative_cost(m, self)))),
+        ];
+        let entries = entries.map(|(name, value)| format!("  \"{name}\": {value}"));
+        format!("{{\n{}\n}}\n", entries.join(",\n"))
+    }
+
+    /// Reads a file of [`to_json`](Self::to_json) for the same molecule.
+    ///
+    /// Only the main fragments are used. All else is worked out again at the present geometry,
+    /// so that a file edited by hand cannot bring wrong signs.
+    pub fn from_json(text: &str, m: &Molecule) -> Result<Self, MtaError> {
+        let refuse = |message: String| Err(MtaError::File(message));
+        let file: Given = serde_json::from_str(text).map_err(|e| MtaError::File(e.to_string()))?;
+        let atoms = m.atoms().len();
+        if file.symbols.len() != atoms {
+            let given = file.symbols.len();
+            return refuse(format!(
+                "it is for {given} atoms, but the molecule has {atoms}"
+            ));
+        }
+        for (k, (given, symbol)) in file.symbols.iter().zip(symbols(m)).enumerate() {
+            if given != symbol {
+                let atom = k + 1;
+                return refuse(format!("atom {atom} is {given} there, but {symbol} here"));
+            }
+        }
+        if let Some(atom) = file
+            .fragments
+            .iter()
+            .flatten()
+            .find(|&&a| a == 0 || a > atoms)
+        {
+            return refuse(format!(
+                "it has atom {atom}, but the atoms are 1 to {atoms}"
+            ));
+        }
+        let m = m.clone().with_connectivity()?;
+        let mains = file
+            .fragments
+            .iter()
+            .map(|main| main.iter().map(|atom| atom - 1).collect())
+            .collect();
+        Self::new(&m, &Units::new(&m), mains, None)
+    }
+
     fn with_terms(units: &Units, mains: Vec<AtomSet>) -> Self {
         let terms = signed_terms(&mains);
         let cap = |(kept, removed)| Cap { kept, removed };
@@ -140,6 +213,22 @@ impl FragmentSet {
         }
         clashes
     }
+}
+
+/// The part of the file that is read.
+#[derive(Deserialize)]
+struct Given {
+    symbols: Vec<String>,
+    fragments: Vec<Vec<usize>>,
+}
+
+fn one_per_line(values: impl Iterator<Item = String>) -> String {
+    let lines: Vec<String> = values.map(|value| format!("    {value}")).collect();
+    format!("[\n{}\n  ]", lines.join(",\n"))
+}
+
+fn symbols(m: &Molecule) -> impl Iterator<Item = &'static str> {
+    m.atoms().iter().map(|atom| atom.element.symbol())
 }
 
 fn check_units(m: &Molecule, units: &Units, mains: &[AtomSet]) -> Result<(), MtaError> {
