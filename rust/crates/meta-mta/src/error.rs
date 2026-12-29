@@ -10,4 +10,22 @@ pub enum MtaError {
          atom and every bond"
     )]
     WrongCount { what: String, count: i32 },
+    #[error(
+        "{what} has {size} atoms, more than the limit of {most}; allow at least {enough} atoms, or \
+         ask for a lower R-goodness"
+    )]
+    TooLarge {
+        what: String,
+        size: usize,
+        most: usize,
+        /// A limit that is expected to do.
+        enough: usize,
+    },
+    #[error(
+        "a fragment separates atoms {} and {}, which belong together; put both into the same \
+         fragments", kept + 1, removed + 1
+    )]
+    SplitUnit { kept: usize, removed: usize },
+    #[error("a fragment has atom {}, but the molecule has only {atoms}", atom + 1)]
+    NoSuchAtom { atom: usize, atoms: usize },
 }

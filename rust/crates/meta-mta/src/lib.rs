@@ -4,13 +4,19 @@
 //! 125, 104109 (2006), doi:10.1063/1.2339019. Atoms count from 0 and lengths are in bohr.
 
 mod atoms;
+mod caps;
 mod error;
+mod goodness;
 #[cfg(test)]
 mod samples;
+mod set;
 mod signs;
 mod units;
 
 pub use atoms::AtomSet;
+pub use caps::Cap;
 pub use error::MtaError;
+pub use goodness::Goodness;
+pub use set::FragmentSet;
 pub use signs::{Term, check_counts, signed_terms};
 pub use units::Units;

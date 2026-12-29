@@ -45,3 +45,33 @@ impl Random {
         ((self.bits() >> 11) % limit as u64) as usize
     }
 }
+
+/// Carbon atoms at these positions in ångström, with exactly these single bonds.
+pub(crate) fn carbons(positions: &[[f64; 3]], bonds: &[(usize, usize)]) -> Molecule {
+    let mut text = format!(
+        "\n\n\n{:3}{:3}  0  0  0  0  0  0  0  0999 V2000\n",
+        positions.len(),
+        bonds.len()
+    );
+    for [x, y, z] in positions {
+        text += &format!("{x:10.4}{y:10.4}{z:10.4} C   0  0\n");
+    }
+    for (i, j) in bonds {
+        text += &format!("{:3}{:3}  1\n", i + 1, j + 1);
+    }
+    meta_mol::read_sdf(&(text + "M  END\n"), 1).unwrap()
+}
+
+/// Octane, straightened: carbon atoms 1.5 Å apart on a line, then two hydrogens beside each of
+/// them, then one at each end.
+pub(crate) fn octane() -> Molecule {
+    let mut text = String::from("26\n\n");
+    for k in 0..8 {
+        text += &format!("C {} 0 0\n", 1.5 * f64::from(k));
+    }
+    for k in 0..8 {
+        let x = 1.5 * f64::from(k);
+        text += &format!("H {x} 1.1 0\nH {x} -1.1 0\n");
+    }
+    xyz(&(text + "H -1.1 0 0\nH 11.6 0 0\n"))
+}
