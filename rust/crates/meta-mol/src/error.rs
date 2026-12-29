@@ -33,4 +33,9 @@ pub enum MolError {
     Empty,
     #[error("expected positions for {expected} atoms, found {found}")]
     AtomCount { expected: usize, found: usize },
+    #[error(
+        "the charges of the atoms add up to {found}, but the molecule's charge is {expected}; \
+         correct the charge, or give an SDF file with the charge of each atom"
+    )]
+    UnclearCharges { found: i32, expected: i32 },
 }
