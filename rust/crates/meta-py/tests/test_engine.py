@@ -143,3 +143,65 @@ def test_an_optimization_can_be_interrupted(water):
     threading.Timer(0.3, signal.raise_signal, [signal.SIGINT]).start()
     with pytest.raises(KeyboardInterrupt):
         engine.optimize(molecule)
+
+
+@pytest.fixture
+def hexane(tmp_path):
+    """Straight, with 20 atoms."""
+    up = [-1, 1, -1, 1, -1, 1]
+    carbons = [(1.2684 * k, 0, 0.4278 * up[k]) for k in range(6)]
+    atoms = [("C", *c) for c in carbons]
+    for k, (x, _, z) in enumerate(carbons):
+        atoms += [("H", x, y, z + 0.63 * up[k]) for y in (0.89, -0.89)]
+    for k, side in ((0, -1), (5, 1)):
+        x, _, z = carbons[k]
+        atoms.append(("H", x + 0.9037 * side, 0, z - 0.6095 * up[k]))
+    path = tmp_path / "hexane.xyz"
+    path.write_text("20\n\n" + "".join("{} {} {} {}\n".format(*a) for a in atoms))
+    return ms.Molecule.from_file(path)
+
+
+def test_fragments(hexane, tmp_path):
+    engine = ms.QM("hf", "sto-3g")
+    full = engine.gradient(hexane)
+    result = ms.MTA(engine, goodness=3.0, max_atoms=16).gradient(hexane)
+    assert 0 < abs(result.energy - full.energy) < 1e-3
+    assert result.gradient.shape == (20, 3)
+    assert np.abs(result.gradient - full.gradient).max() < 1e-3
+    assert "MTA hf/sto-3g" in repr(result)
+    terms = result.record["terms"]
+    assert abs(sum(t["coefficient"] * t["energy"] for t in terms) - result.energy) < 1e-9
+
+    fragments = ms.fragment(hexane, goodness=3.0, max_atoms=16)
+    assert fragments["fragments"] == result.record["fragments"]
+    path = tmp_path / "fragments.json"
+    path.write_text(json.dumps(fragments), encoding="utf-8")
+    for given in (fragments, path, str(path)):
+        again = ms.MTA(engine, fragments=given, workers=2).energy(hexane)
+        assert again.gradient is None
+        assert abs(again.energy - result.energy) < 1e-8
+
+
+def test_fragments_that_are_refused(hexane):
+    engine = ms.QM("hf", "sto-3g")
+    with pytest.raises(ValueError, match="either"):
+        ms.MTA(engine, goodness=3.0, fragments={})
+    with pytest.raises(ValueError, match="from 1"):
+        ms.MTA(engine, radical_atoms=[0])
+    with pytest.raises(ms.CalculationError, match="fragments in the file"):
+        ms.MTA(engine, fragments={}).energy(hexane)
+    with pytest.raises(ms.CalculationError, match="none.json"):
+        ms.MTA(engine, fragments="none.json")
+    with pytest.raises(ms.CalculationError, match="multiplicity"):
+        ms.MTA(engine, radical_atoms=[1]).energy(hexane)
+    with pytest.raises(ms.CalculationError, match="density fitting"):
+        ms.MTA(ms.QM("hf", "sto-3g", density_fitting=True)).gradient(hexane)
+    with pytest.raises(ms.CalculationError, match="allow at least"):
+        ms.fragment(hexane, max_atoms=5)
+
+
+def test_fragments_can_be_interrupted(hexane):
+    model = ms.MTA(ms.QM("pbe0", "6-31g*"), goodness=2.0, max_atoms=13)
+    threading.Timer(0.2, signal.raise_signal, [signal.SIGINT]).start()
+    with pytest.raises(KeyboardInterrupt):
+        model.gradient(hexane)

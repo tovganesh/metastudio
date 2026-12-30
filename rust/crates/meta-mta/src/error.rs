@@ -8,7 +8,7 @@ use thiserror::Error;
 pub enum MtaError {
     #[error(
         "{what} is counted {count} times instead of once; the fragments together must hold every \
-         atom and every bond"
+         atom and every bond, which a higher R-goodness ensures"
     )]
     WrongCount { what: String, count: i32 },
     #[error(

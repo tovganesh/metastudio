@@ -7,12 +7,18 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use meta_basis::AngularKind;
 use meta_mol::{BOHR_IN_ANGSTROM, Molecule, Need, read_file, write_file};
-use meta_mta::{FragmentLimits, FragmentSet, Fragmenter, SphereFragmenter, relative_cost};
+use meta_mta::{
+    FragmentLimits, FragmentSet, Fragmenter, MakeModel, MtaModel, MtaOptions, MtaRecord,
+    SphereFragmenter, TermDone, relative_cost,
+};
 use meta_opt::{Header, OptError, OptOptions, Progress, optimize_with_history};
 use meta_scf::{GridSpec, QmEngine, RunRecord, ScfOptions, Theory};
+use serde::Serialize;
 
 /// Debye in one atomic unit of dipole moment.
 const DEBYE: f64 = 2.541746;
+/// The R-goodness that `--mta` asks for by itself, in ångström.
+const DEFAULT_GOODNESS: f64 = 4.0;
 
 /// Hartree-Fock and density functional calculations.
 #[derive(Parser)]
@@ -25,9 +31,9 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Compute the energy of a molecule
-    Energy(Options),
+    Energy(RunOptions),
     /// Compute the energy and its derivative with respect to the positions of the atoms
-    Gradient(Options),
+    Gradient(RunOptions),
     /// Find the geometry of lowest energy near the given one
     Optimize(OptimizeOptions),
     /// Divide a large molecule into overlapping fragments, for the molecular tailoring approach
@@ -74,6 +80,39 @@ struct Options {
 }
 
 #[derive(Args)]
+struct RunOptions {
+    #[command(flatten)]
+    options: Options,
+    #[command(flatten)]
+    tailoring: TailoringOptions,
+}
+
+#[derive(Args)]
+#[command(next_help_heading = "Molecular tailoring approach (MTA), for large molecules")]
+struct TailoringOptions {
+    /// Compute overlapping fragments that reach this far around every atom, in ångström
+    /// [default: 4]
+    #[arg(long, value_name = "Å", num_args = 0..=1, allow_negative_numbers = true)]
+    mta: Option<Option<f64>>,
+    /// Most atoms in a fragment, without caps [default: the number expected to be fastest]
+    #[arg(long, requires = "mta")]
+    max_atoms: Option<usize>,
+    /// Use the fragments in this file, made by `metastudio fragment`
+    #[arg(long, requires = "mta", conflicts_with = "max_atoms")]
+    fragments: Option<PathBuf>,
+    /// Fragments computed at the same time; they share the threads
+    #[arg(long, requires = "mta", default_value_t = 1)]
+    workers: usize,
+    /// Leave the caps out of the gradient, as published in 2006; not exactly the derivative
+    #[arg(long, requires = "mta")]
+    published_gradient: bool,
+    /// Atoms with the unpaired electrons, counted from 1, such as 3,4
+    #[arg(long, requires = "mta", value_delimiter = ',',
+          value_parser = clap::value_parser!(u32).range(1..))]
+    radical_atoms: Vec<u32>,
+}
+
+#[derive(Args)]
 struct OptimizeOptions {
     #[command(flatten)]
     options: Options,
@@ -96,7 +135,7 @@ struct FragmentOptions {
     /// Molecule: an .xyz, .sdf or .mol file
     file: PathBuf,
     /// How far around every atom some fragment must reach, in ångström
-    #[arg(long, default_value_t = 4.0, allow_negative_numbers = true)]
+    #[arg(long, default_value_t = DEFAULT_GOODNESS, allow_negative_numbers = true)]
     goodness: f64,
     /// Most atoms in a fragment, without caps [default: the number expected to be fastest]
     #[arg(long)]
@@ -128,10 +167,72 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(options: &Options, need: Need) -> Result<(), String> {
+fn run(o: &RunOptions, need: Need) -> Result<(), String> {
+    let options = &o.options;
     let (molecule, engine) = prepare(options)?;
+    if let Some(goodness) = o.tailoring.mta {
+        return tailor(options, &o.tailoring, goodness, molecule, engine, need);
+    }
     let record = engine.run(&molecule, need).map_err(|e| e.to_string())?;
     show(&record);
+    save(&record, options)
+}
+
+/// Computes the molecule from its fragments.
+fn tailor(
+    options: &Options,
+    t: &TailoringOptions,
+    goodness: Option<f64>,
+    molecule: Molecule,
+    engine: QmEngine,
+    need: Need,
+) -> Result<(), String> {
+    if options.density_fitting && need == Need::Gradient {
+        return Err("there are no gradients with density fitting; turn it off".to_string());
+    }
+    let molecule = molecule.with_connectivity().map_err(|e| e.to_string())?;
+    let mta = MtaOptions {
+        workers: t.workers,
+        published_gradient: t.published_gradient,
+        radical_atoms: t.radical_atoms.iter().map(|&a| a as usize - 1).collect(),
+        model: engine.label(&molecule).map_err(|e| e.to_string())?,
+    };
+    let title = format!("{}, {}", engine.theory.name(), engine.basis);
+    let make: MakeModel = Box::new(move |careful| {
+        let engine = engine.clone();
+        if careful {
+            Box::new(engine.careful())
+        } else {
+            Box::new(engine.reusing_density())
+        }
+    });
+    let model = match &t.fragments {
+        Some(_) if goodness.is_some() => {
+            return Err(
+                "the file decides about the fragments; leave out the distance after --mta"
+                    .to_string(),
+            );
+        }
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let set = FragmentSet::from_json(&text, &molecule).map_err(|e| e.to_string())?;
+            MtaModel::with_fragments(set, mta, make)
+        }
+        None => {
+            let limits = FragmentLimits {
+                goodness: goodness.unwrap_or(DEFAULT_GOODNESS) / BOHR_IN_ANGSTROM,
+                most_atoms: t.max_atoms,
+            };
+            MtaModel::new(Box::new(SphereFragmenter), limits, mta, make)
+        }
+    };
+    let model = model.watched_by(Box::new(|news| {
+        show_term(news);
+        ControlFlow::Continue(())
+    }));
+    let record = model.run(&molecule, need).map_err(|e| e.to_string())?;
+    show_tailored(&record, &title);
     save(&record, options)
 }
 
@@ -167,7 +268,7 @@ fn prepare(options: &Options) -> Result<(Molecule, QmEngine), String> {
     Ok((molecule, engine))
 }
 
-fn save(record: &RunRecord, options: &Options) -> Result<(), String> {
+fn save(record: &impl Serialize, options: &Options) -> Result<(), String> {
     if let Some(path) = &options.json {
         let text = serde_json::to_string_pretty(record).map_err(|e| e.to_string())?;
         std::fs::write(path, text + "\n")
@@ -350,6 +451,71 @@ fn show_fragments(m: &Molecule, fragments: &FragmentSet) {
     }
 }
 
+fn show_term(news: &TermDone) {
+    if news.done == 1 {
+        println!("Done     Term  Atoms  Caps     Seconds");
+    }
+    let progress = format!("{}/{}", news.done, news.of);
+    println!(
+        "{progress:7} {:5} {:6} {:5} {:11.1}",
+        news.number,
+        news.term.atoms.len(),
+        news.term.caps.len(),
+        news.term.seconds
+    );
+}
+
+fn show_tailored(record: &MtaRecord, title: &str) {
+    for warning in &record.warnings {
+        eprintln!("warning: {warning}");
+    }
+    println!("\nMTA         {title}");
+    let sizes = record.fragments.iter().map(Vec::len);
+    match record.goodness_angstrom {
+        Some(goodness) => {
+            let (least, most) = (sizes.clone().min(), sizes.max());
+            println!(
+                "Fragments   {}, of {} to {} atoms",
+                record.fragments.len(),
+                least.unwrap_or(0),
+                most.unwrap_or(0)
+            );
+            println!("Terms       {}", record.terms.len());
+            println!("R-goodness  {goodness:.2} Å");
+        }
+        None => println!("Fragments   1, the whole molecule"),
+    }
+    println!(
+        "Apart       {:.1}% of the pairs of atoms are in no term together",
+        100.0 * record.pairs_apart
+    );
+    if record.charge_corrections > 0 {
+        println!(
+            "Charges     {} pairs of charged groups corrected",
+            record.charge_corrections
+        );
+    }
+    let repeated = record.terms.iter().filter(|term| term.repeated).count();
+    if repeated > 0 {
+        println!("Repeated    {repeated} terms, with more SCF iterations");
+    }
+    println!(
+        "Time        {:.1} s on {} threads in all; estimated {:.2} of the whole molecule",
+        record.wall_seconds, record.threads, record.relative_cost
+    );
+    println!("Energy      {:.8} hartree", record.energy);
+    if let Some(gradient) = &record.gradient {
+        show_gradient(record.atoms.iter().map(|a| a.symbol.as_str()), gradient);
+    }
+}
+
+fn show_gradient<'a>(symbols: impl Iterator<Item = &'a str>, gradient: &[[f64; 3]]) {
+    println!("\nAtom   Gradient in hartree/bohr: x, y, z");
+    for (i, (symbol, [x, y, z])) in symbols.zip(gradient).enumerate() {
+        println!("{:4} {symbol:2} {x:13.8} {y:13.8} {z:13.8}", i + 1);
+    }
+}
+
 fn show_step(p: &Progress) {
     let change = p.change.map_or(String::new(), |c| format!("{c:.2e}"));
     println!(
@@ -388,9 +554,6 @@ fn show(record: &RunRecord) {
         println!("{:4} {:2} {charge:10.5}", i + 1, atom.symbol);
     }
     if let Some(gradient) = &record.gradient {
-        println!("\nAtom   Gradient in hartree/bohr: x, y, z");
-        for (i, (atom, [x, y, z])) in record.atoms.iter().zip(gradient).enumerate() {
-            println!("{:4} {:2} {x:13.8} {y:13.8} {z:13.8}", i + 1, atom.symbol);
-        }
+        show_gradient(record.atoms.iter().map(|a| a.symbol.as_str()), gradient);
     }
 }
