@@ -568,9 +568,13 @@ fn optimization_with_fragments() {
         "{comment}"
     );
 
-    // Stopped and continued, it takes the same way.
+    // Stopped before the fragments change and continued, it takes the same way, and knows which
+    // fragments it had.
+    let change = printed.lines().position(|l| l.contains("New fragments"));
+    let first = printed.lines().position(|l| l.contains("e-")).unwrap();
+    let before = change.unwrap() - first;
     let files = "--out b.xyz --history b.jsonl";
-    let short = folder.run(&format!("{command} {files} --max-steps 3"));
+    let short = folder.run(&format!("{command} {files} --max-steps {before}"));
     assert_eq!(short.status.code(), Some(1));
     let other = command.replace("2.65", "2.7");
     let refused = folder.run(&format!("{other} {files} --resume"));
@@ -582,6 +586,7 @@ fn optimization_with_fragments() {
     let rest = folder.run(&format!("{command} {files} --resume"));
     assert_eq!(rest.status.code(), Some(0), "{}", text(&rest.stderr));
     let continued = text(&rest.stdout);
+    assert!(continued.contains("New fragments"), "{continued}");
     assert!((energy_of(&continued) - record.energy).abs() < 1e-7);
     assert_eq!(line(&continued, "Optimized "), line(&printed, "Optimized "));
     assert!(steps.len() > 3);

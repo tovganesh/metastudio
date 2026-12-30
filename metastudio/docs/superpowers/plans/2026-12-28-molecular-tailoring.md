@@ -105,6 +105,14 @@ Changed while building Tasks 5 to 8:
 | `--mta 1.5` warns | `--mta 1.6` does; below the length of a bond it is an error | No fragment would hold the bond |
 | Nothing about a distance together with `--fragments` | A distance after `--mta` is refused with `--fragments` | The file decides |
 
+Changed while building Task 9:
+
+| Plan | Built | Why |
+|---|---|---|
+| Given fragments stay as long as no caps clash | If caps clash, the atoms concerned join the fragments, as when a file is read | There is no request to choose new ones by |
+| Nothing about failed calculations | They leave the fragments as they were | They are not in the history, so a resumed run could not know of them |
+| Summary without a calculation of its own | `MtaModel::record_at` gives the last one | Otherwise the final geometry would be computed twice |
+
 ## Conventions every task relies on (my call)
 
 - **Atoms count from 0** in the library and from 1 in files, messages and on the command line.
@@ -417,15 +425,15 @@ ms.fragment(mol, goodness=4.0, max_atoms=None)    # dictionary, as the file of `
 - The same threshold for keeping and for choosing is on purpose: the final result always meets the request.
 - `metastudio optimize … --mta` prints a line when the fragments change. Its final summary is that of `gradient --mta`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `fragments_change_only_when_they_must`: along a path made in the test: same `surface` before, another one after, and R-goodness at least the request at every step.
   - `same_minimum_as_in_full`: hexane HF/STO-3G in two fragments: bond lengths within 0.001 Å of the full optimization.
   - `resumed_run_keeps_its_fragments`: a run that changes its fragments at least once, stopped after that and resumed, takes the same number of steps and ends with the same energy to 1e-7 hartree.
   - `other_goodness_is_refused` when resuming.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `optimize geometries with fragments`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `optimize geometries with fragments`.
 
 ### Task 10: Benchmark molecules
 

@@ -3,8 +3,8 @@
 The current version of MeTA Studio, written from the ground up. So far it is a quantum chemistry
 engine: Hartree-Fock and density functional energies, gradients and optimized geometries, from the
 command line, from Python, and as Rust libraries. The molecular tailoring approach (MTA) computes
-energies and gradients of large molecules from overlapping fragments; optimizing with it comes
-next. It and the desktop application are described in the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md).
+energies and gradients of large molecules from overlapping fragments, and optimizes their geometries.
+It and the desktop application are described in the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md).
 
 ## Use
 
@@ -53,6 +53,11 @@ atoms. The gradient is the exact derivative of the energy; `--published-gradient
 caps, as in the article of 2006. A molecule with unpaired electrons needs `--radical-atoms`, all in
 one group of atoms that is never cut. The JSON file has the energy and gradient of every fragment.
 
+`metastudio optimize` takes the same options. The fragments stay as they are until a new geometry
+no longer meets the R-goodness asked for; then new ones are chosen, and a line says so. Given
+fragments are kept, with a warning if their R-goodness falls by more than 10%. `--resume` works as
+without fragments, and needs the same MTA options.
+
 For Python 3.10 or later:
 
 ```
@@ -76,6 +81,7 @@ r.molecule.to_file("water-opt.xyz")
 mol = ms.Molecule.from_file("taxol.sdf")
 r = ms.MTA(ms.QM("hf", "6-31g*"), goodness=4.0).gradient(mol)
 r.energy, r.record["terms"]
+ms.MTA(ms.QM("hf", "6-31g*")).optimize(mol, history="taxol.jsonl")
 ms.fragment(mol, goodness=4.0)   # dictionary; MTA also takes it as fragments=
 ```
 
@@ -89,7 +95,7 @@ orbitals and densities on a grid, and cube files.
 | | |
 |---|---|
 | Methods | Hartree-Fock (`hf`), `svwn5`, `pbe`, `pbe0`, `b3lyp5`, `b3lyp-rpa`; restricted for singlets, otherwise unrestricted |
-| Large molecules | MTA energies and gradients with any of the methods, with a correction for charged groups in different fragments |
+| Large molecules | MTA energies, gradients and optimized geometries with any of the methods, with a correction for charged groups in different fragments |
 | Results | Energy, analytic gradient, geometry of lowest energy, dipole, Mulliken charges; from Rust also orbitals, density and electrostatic potential on a grid |
 | Basis sets | STO-3G, 3-21G, the 6-31G and 6-311G families, cc-pVDZ, cc-pVTZ, def2-SVP, def2-TZVP |
 | Elements | At most H to Kr, all electrons; each basis set has its own range |
@@ -166,7 +172,8 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
 - No constraints, transition states or periodic systems.
 - MTA has no error bound: check a new kind of molecule with a higher R-goodness. Compact molecules
   need more of it than extended ones, and may then take longer than without fragments. MTA gives no
-  dipole or charges, and does not optimize geometries yet.
+  dipole or charges. With `--max-atoms`, an optimization ends with an error if a new geometry needs
+  larger fragments.
 - In Python, Ctrl+C takes effect only when the calculation has ended, or the present step of an
   optimization, or the present fragment.
 - The potential on a grid is computed point by point and is slow for large molecules.
