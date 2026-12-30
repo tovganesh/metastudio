@@ -205,3 +205,32 @@ def test_fragments_can_be_interrupted(hexane):
     threading.Timer(0.2, signal.raise_signal, [signal.SIGINT]).start()
     with pytest.raises(KeyboardInterrupt):
         model.gradient(hexane)
+
+
+def test_optimization_with_fragments(hexane, tmp_path):
+    model = ms.MTA(ms.QM("hf", "sto-3g"), goodness=3.0, max_atoms=16)
+    result = model.optimize(hexane)
+    assert np.abs(result.record["gradient"]).max() < 4.5e-4
+    assert result.record["energy"] == result.energy
+    assert "MTA hf/sto-3g" in repr(result)
+    full = ms.QM("hf", "sto-3g").energy(result.molecule)
+    assert abs(result.energy - full.energy) < 1e-3
+
+    history = tmp_path / "hexane.jsonl"
+    with pytest.raises(ms.CalculationError, match="2 steps"):
+        model.optimize(hexane, history=history, max_steps=2)
+    other = ms.MTA(ms.QM("hf", "sto-3g"), goodness=3.1, max_atoms=16)
+    with pytest.raises(ms.CalculationError, match="R-goodness 3 Å"):
+        other.optimize(hexane, history=history, resume=True)
+    again = model.optimize(hexane, history=history, resume=True)
+    assert again.steps == result.steps
+    assert abs(again.energy - result.energy) < 1e-7
+    with pytest.raises(ValueError, match="history"):
+        model.optimize(hexane, resume=True)
+
+
+def test_an_optimization_with_fragments_can_be_interrupted(hexane):
+    model = ms.MTA(ms.QM("pbe0", "6-31g*"), goodness=2.0, max_atoms=13)
+    threading.Timer(0.2, signal.raise_signal, [signal.SIGINT]).start()
+    with pytest.raises(KeyboardInterrupt):
+        model.optimize(hexane)

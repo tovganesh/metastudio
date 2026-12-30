@@ -5,17 +5,18 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use meta_basis::AngularKind;
-use meta_mol::{BOHR_IN_ANGSTROM, Need, read_file, write_file};
+use meta_mol::{
+    BOHR_IN_ANGSTROM, EnergyModel, Evaluation, ModelError, Need, read_file, write_file,
+};
 use meta_mta::{
     FragmentLimits, FragmentSet, Fragmenter, MakeModel, MtaModel, MtaOptions, SphereFragmenter,
 };
-use meta_opt::{Header, OptOptions, Progress, optimize, optimize_with_history};
-use meta_scf::{GridSpec, QmEngine, RunRecord, ScfOptions, Theory};
+use meta_opt::{Header, History, OptOptions, Optimized, Progress, optimize, optimize_with_history};
+use meta_scf::{GridSpec, QmEngine, ScfOptions, Theory};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use serde::Serialize;
 
 create_exception!(
     metastudio,
@@ -31,10 +32,6 @@ fn failure(error: impl std::fmt::Display) -> PyErr {
 fn array<'py>(py: Python<'py>, rows: &[[f64; 3]]) -> PyResult<Bound<'py, PyAny>> {
     let rows: Vec<Vec<f64>> = rows.iter().map(|row| row.to_vec()).collect();
     py.import("numpy")?.call_method1("array", (rows,))
-}
-
-fn dictionary<'py>(py: Python<'py>, record: &impl Serialize) -> PyResult<Bound<'py, PyAny>> {
-    from_json(py, &serde_json::to_string(record).map_err(failure)?)
 }
 
 fn from_json<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
@@ -176,45 +173,24 @@ impl Qm {
         resume: bool,
         max_steps: Option<usize>,
     ) -> PyResult<Optimization> {
-        if resume && history.is_none() {
-            return Err(PyValueError::new_err(
-                "resume needs the history file of the earlier run",
-            ));
-        }
+        check_resume(history.as_ref(), resume)?;
         let m = &molecule.0;
         let header = Header::new(m, &self.0.label(m).map_err(failure)?);
         let engine = self.0.clone().reusing_density();
-        let mut o = OptOptions::default();
-        o.max_steps = max_steps.unwrap_or(o.max_steps);
-        let mut interrupt = None;
-        // Ctrl-C stops the run after the present step.
-        let watch = &mut |_: &Progress| match Python::attach(|py| py.check_signals()) {
-            Ok(()) => ControlFlow::Continue(()),
-            Err(error) => {
-                interrupt = Some(error);
-                ControlFlow::Break(String::new())
-            }
-        };
-        let result = py.detach(|| match &history {
-            Some(path) => optimize_with_history(m, &engine, &header, &o, path, resume, watch),
-            None => optimize(m, &engine, &o, Vec::new(), watch),
-        });
-        if let Some(error) = interrupt {
-            return Err(error);
-        }
-        let result = result.map_err(failure)?;
+        let interrupt = Interrupt::default();
+        let result = search(
+            py, m, &engine, &header, history, resume, max_steps, &interrupt,
+        )?;
         let mut record = py
             .detach(|| engine.record_at(&result.molecule))
             .map_err(failure)?;
-        for warning in result.warnings {
-            if !record.warnings.contains(&warning) {
-                record.warnings.push(warning);
-            }
-        }
+        add_warnings(&mut record.warnings, &result.warnings);
         Ok(Optimization {
+            title: format!("{}/{}", record.method, record.basis),
+            energy: record.energy,
+            record: serde_json::to_string(&record).map_err(failure)?,
             molecule: result.molecule,
             steps: result.steps,
-            record,
         })
     }
 }
@@ -234,6 +210,85 @@ impl Qm {
                     record: text,
                 })
             })
+    }
+}
+
+/// The exception of Ctrl-C, once it has been pressed.
+#[derive(Clone, Default)]
+struct Interrupt(Arc<Mutex<Option<PyErr>>>);
+
+impl Interrupt {
+    /// Stops the run if Ctrl-C was pressed, also before.
+    fn check(&self) -> ControlFlow<String> {
+        let mut found = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if found.is_none() {
+            *found = Python::attach(|py| py.check_signals()).err();
+        }
+        match *found {
+            Some(_) => ControlFlow::Break("interrupted".to_string()),
+            None => ControlFlow::Continue(()),
+        }
+    }
+
+    /// Prefers the exception to the result.
+    fn or<T>(&self, result: Result<T, PyErr>) -> PyResult<T> {
+        let mut found = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        found.take().map_or(result, Err)
+    }
+}
+
+/// Fails at once after Ctrl-C. Otherwise the optimizer would try shorter steps, each up to the end
+/// of its first fragment.
+struct Stoppable<'a>(&'a MtaModel, &'a Interrupt);
+
+impl EnergyModel for Stoppable<'_> {
+    fn evaluate(&self, m: &meta_mol::Molecule, need: Need) -> Result<Evaluation, ModelError> {
+        match self.1.check() {
+            ControlFlow::Break(message) => Err(ModelError {
+                message,
+                source: None,
+            }),
+            ControlFlow::Continue(()) => self.0.evaluate(m, need),
+        }
+    }
+}
+
+fn check_resume(history: Option<&PathBuf>, resume: bool) -> PyResult<()> {
+    if resume && history.is_none() {
+        return Err(PyValueError::new_err(
+            "resume needs the history file of the earlier run",
+        ));
+    }
+    Ok(())
+}
+
+/// Runs an optimization. Ctrl-C stops it after the present step.
+#[allow(clippy::too_many_arguments)]
+fn search(
+    py: Python,
+    m: &meta_mol::Molecule,
+    model: &dyn EnergyModel,
+    header: &Header,
+    history: Option<PathBuf>,
+    resume: bool,
+    max_steps: Option<usize>,
+    interrupt: &Interrupt,
+) -> PyResult<Optimized> {
+    let mut o = OptOptions::default();
+    o.max_steps = max_steps.unwrap_or(o.max_steps);
+    let watch = &mut |_: &Progress| interrupt.check();
+    let result = py.detach(|| match &history {
+        Some(path) => optimize_with_history(m, model, header, &o, path, resume, watch),
+        None => optimize(m, model, &o, Vec::new(), watch),
+    });
+    interrupt.or(result.map_err(failure))
+}
+
+fn add_warnings(warnings: &mut Vec<String>, more: &[String]) {
+    for warning in more {
+        if !warnings.contains(warning) {
+            warnings.push(warning.clone());
+        }
     }
 }
 
@@ -301,10 +356,71 @@ impl Mta {
     fn gradient(&self, py: Python, molecule: &Molecule) -> PyResult<Calculation> {
         self.run(py, molecule, Need::Gradient)
     }
+
+    /// Finds the geometry of lowest energy near the given one, as QM.optimize does.
+    ///
+    /// The fragments stay as they are until a new geometry needs others.
+    #[pyo3(signature = (molecule, *, history=None, resume=false, max_steps=None))]
+    fn optimize(
+        &self,
+        py: Python,
+        molecule: &Molecule,
+        history: Option<PathBuf>,
+        resume: bool,
+        max_steps: Option<usize>,
+    ) -> PyResult<Optimization> {
+        check_resume(history.as_ref(), resume)?;
+        let interrupt = Interrupt::default();
+        let (m, model) = self.model(molecule, Need::Gradient, &interrupt)?;
+        let header = Header::new(&m, &model.label());
+        if let Some(path) = history.as_ref().filter(|_| resume) {
+            // The same fragments as in the earlier run, which depend on the way it took.
+            let (_, steps) = History::resume(path, &header).map_err(failure)?;
+            let earlier: Vec<_> = steps.into_iter().map(|step| step.positions).collect();
+            py.detach(|| model.follow(&m, &earlier)).map_err(failure)?;
+        }
+        let stoppable = Stoppable(&model, &interrupt);
+        let result = search(
+            py, &m, &stoppable, &header, history, resume, max_steps, &interrupt,
+        )?;
+        let record = py.detach(|| model.record_at(&result.molecule));
+        let mut record = interrupt.or(record.map_err(failure))?;
+        add_warnings(&mut record.warnings, &result.warnings);
+        Ok(Optimization {
+            title: self.title(),
+            energy: record.energy,
+            record: serde_json::to_string(&record).map_err(failure)?,
+            molecule: result.molecule,
+            steps: result.steps,
+        })
+    }
 }
 
 impl Mta {
+    fn title(&self) -> String {
+        format!("MTA {}/{}", self.engine.theory.name(), self.engine.basis)
+    }
+
     fn run(&self, py: Python, molecule: &Molecule, need: Need) -> PyResult<Calculation> {
+        let interrupt = Interrupt::default();
+        let (m, model) = self.model(molecule, need, &interrupt)?;
+        let result = py.detach(|| model.run(&m, need));
+        let record = interrupt.or(result.map_err(failure))?;
+        Ok(Calculation {
+            title: self.title(),
+            energy: record.energy,
+            record: serde_json::to_string(&record).map_err(failure)?,
+            gradient: record.gradient,
+        })
+    }
+
+    /// The molecule with its bonds, and a model that Ctrl-C stops after the present fragment.
+    fn model(
+        &self,
+        molecule: &Molecule,
+        need: Need,
+        interrupt: &Interrupt,
+    ) -> PyResult<(meta_mol::Molecule, MtaModel)> {
         if self.engine.options.density_fitting && need == Need::Gradient {
             return Err(failure(
                 "there are no gradients with density fitting; turn it off",
@@ -334,30 +450,8 @@ impl Mta {
                 MtaModel::new(fragmenter, self.limits.clone(), options, make)
             }
         };
-        // Ctrl-C stops the run after the present fragment.
-        let interrupt = Arc::new(Mutex::new(None));
-        let found = Arc::clone(&interrupt);
-        let model = model.watched_by(Box::new(move |_| {
-            match Python::attach(|py| py.check_signals()) {
-                Ok(()) => ControlFlow::Continue(()),
-                Err(error) => {
-                    *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
-                    ControlFlow::Break("interrupted".to_string())
-                }
-            }
-        }));
-        let result = py.detach(|| model.run(&m, need));
-        let mut interrupt = interrupt.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(error) = interrupt.take() {
-            return Err(error);
-        }
-        let record = result.map_err(failure)?;
-        Ok(Calculation {
-            title: format!("MTA {}/{}", self.engine.theory.name(), self.engine.basis),
-            energy: record.energy,
-            record: serde_json::to_string(&record).map_err(failure)?,
-            gradient: record.gradient,
-        })
+        let interrupt = interrupt.clone();
+        Ok((m, model.watched_by(Box::new(move |_| interrupt.check()))))
     }
 }
 
@@ -440,7 +534,10 @@ struct Optimization {
     /// Energies computed, with those of an earlier run.
     #[pyo3(get)]
     steps: usize,
-    record: RunRecord,
+    title: String,
+    energy: f64,
+    /// As JSON.
+    record: String,
 }
 
 #[pymethods]
@@ -454,19 +551,19 @@ impl Optimization {
     /// Of the final geometry, in hartree.
     #[getter]
     fn energy(&self) -> f64 {
-        self.record.energy
+        self.energy
     }
 
     /// Dictionary of all settings and results for the final geometry, in atomic units.
     #[getter]
     fn record<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        dictionary(py, &self.record)
+        from_json(py, &self.record)
     }
 
     fn __repr__(&self) -> String {
         format!(
-            "<Optimization with {}/{} in {} steps: {:.8} hartree>",
-            self.record.method, self.record.basis, self.steps, self.record.energy
+            "<Optimization with {} in {} steps: {:.8} hartree>",
+            self.title, self.steps, self.energy
         )
     }
 }

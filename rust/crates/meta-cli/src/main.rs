@@ -6,12 +6,12 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use meta_basis::AngularKind;
-use meta_mol::{BOHR_IN_ANGSTROM, Molecule, Need, read_file, write_file};
+use meta_mol::{BOHR_IN_ANGSTROM, EnergyModel, Molecule, Need, read_file, write_file};
 use meta_mta::{
     FragmentLimits, FragmentSet, Fragmenter, MakeModel, MtaModel, MtaOptions, MtaRecord,
     SphereFragmenter, TermDone, relative_cost,
 };
-use meta_opt::{Header, OptError, OptOptions, Progress, optimize_with_history};
+use meta_opt::{Header, History, OptError, OptOptions, Optimized, Progress, optimize_with_history};
 use meta_scf::{GridSpec, QmEngine, RunRecord, ScfOptions, Theory};
 use serde::Serialize;
 
@@ -116,6 +116,8 @@ struct TailoringOptions {
 struct OptimizeOptions {
     #[command(flatten)]
     options: Options,
+    #[command(flatten)]
+    tailoring: TailoringOptions,
     /// Final geometry, an .xyz file [default: ethanol-opt.xyz for ethanol.sdf, beside it]
     #[arg(long)]
     out: Option<PathBuf>,
@@ -187,6 +189,31 @@ fn tailor(
     engine: QmEngine,
     need: Need,
 ) -> Result<(), String> {
+    let title = title(&engine);
+    let (molecule, model) = tailored(t, goodness, molecule, engine, need)?;
+    let model = model.watched_by(Box::new(|news| {
+        show_term(news);
+        ControlFlow::Continue(())
+    }));
+    let record = model.run(&molecule, need).map_err(|e| e.to_string())?;
+    println!();
+    show_tailored(&record, &title);
+    save(&record, options)
+}
+
+fn title(engine: &QmEngine) -> String {
+    format!("{}, {}", engine.theory.name(), engine.basis)
+}
+
+/// The model of a molecule made of fragments, and the molecule with its bonds.
+fn tailored(
+    t: &TailoringOptions,
+    goodness: Option<f64>,
+    molecule: Molecule,
+    engine: QmEngine,
+    need: Need,
+) -> Result<(Molecule, MtaModel), String> {
+    let options = &engine.options;
     if options.density_fitting && need == Need::Gradient {
         return Err("there are no gradients with density fitting; turn it off".to_string());
     }
@@ -197,7 +224,6 @@ fn tailor(
         radical_atoms: t.radical_atoms.iter().map(|&a| a as usize - 1).collect(),
         model: engine.label(&molecule).map_err(|e| e.to_string())?,
     };
-    let title = format!("{}, {}", engine.theory.name(), engine.basis);
     let make: MakeModel = Box::new(move |careful| {
         let engine = engine.clone();
         if careful {
@@ -227,13 +253,7 @@ fn tailor(
             MtaModel::new(Box::new(SphereFragmenter), limits, mta, make)
         }
     };
-    let model = model.watched_by(Box::new(|news| {
-        show_term(news);
-        ControlFlow::Continue(())
-    }));
-    let record = model.run(&molecule, need).map_err(|e| e.to_string())?;
-    show_tailored(&record, &title);
-    save(&record, options)
+    Ok((molecule, model))
 }
 
 /// Reads the molecule and the settings.
@@ -295,9 +315,84 @@ fn optimize(o: &OptimizeOptions) -> Result<(), String> {
         ));
     }
 
+    let files = Files { out, history };
+    if let Some(goodness) = o.tailoring.mta {
+        return optimize_tailored(o, goodness, molecule, engine, &files);
+    }
     let label = engine.label(&molecule).map_err(|e| e.to_string())?;
     let engine = engine.reusing_density();
-    let header = Header::new(&molecule, &label);
+    let result = search(o, &molecule, &engine, &label, &files, &mut |_| ())?;
+    let mut record = engine
+        .record_at(&result.molecule)
+        .map_err(|e| e.to_string())?;
+    add_warnings(&mut record.warnings, &result.warnings);
+    let level = format!("method {}, basis {}", record.method, record.basis);
+    let written = finish(&result, record.energy, &level, &files);
+    show(&record);
+    save(&record, &o.options)?;
+    written
+}
+
+/// Where an optimization writes.
+struct Files {
+    out: PathBuf,
+    history: PathBuf,
+}
+
+/// Optimizes with the energy and gradient from fragments.
+fn optimize_tailored(
+    o: &OptimizeOptions,
+    goodness: Option<f64>,
+    molecule: Molecule,
+    engine: QmEngine,
+    files: &Files,
+) -> Result<(), String> {
+    let title = title(&engine);
+    let level = format!(
+        "MTA, method {}, basis {}",
+        engine.theory.name(),
+        engine.basis
+    );
+    let (molecule, model) = tailored(&o.tailoring, goodness, molecule, engine, Need::Gradient)?;
+    let label = model.label();
+    if o.resume {
+        // The same fragments as in the earlier run, which depend on the way it took.
+        let header = Header::new(&molecule, &label);
+        let (_, steps) = History::resume(&files.history, &header).map_err(|e| e.to_string())?;
+        let earlier: Vec<_> = steps.into_iter().map(|step| step.positions).collect();
+        model
+            .follow(&molecule, &earlier)
+            .map_err(|e| e.to_string())?;
+    }
+    let mut surface = model.fragments().map(|set| set.id());
+    let before_step = &mut |progress: &Progress| {
+        let now = progress.step.surface;
+        if surface.replace(now).is_some_and(|before| before != now) {
+            let count = model.fragments().map_or(0, |set| set.mains().len());
+            println!("     New fragments, now {count}; the energy starts a new comparison");
+        }
+    };
+    let result = search(o, &molecule, &model, &label, files, before_step)?;
+    let mut record = model
+        .record_at(&result.molecule)
+        .map_err(|e| e.to_string())?;
+    add_warnings(&mut record.warnings, &result.warnings);
+    let written = finish(&result, record.energy, &level, files);
+    show_tailored(&record, &title);
+    save(&record, &o.options)?;
+    written
+}
+
+/// Runs an optimization and shows its steps.
+fn search(
+    o: &OptimizeOptions,
+    molecule: &Molecule,
+    model: &dyn EnergyModel,
+    label: &str,
+    files: &Files,
+    before_step: &mut dyn FnMut(&Progress),
+) -> Result<Optimized, String> {
+    let header = Header::new(molecule, label);
     let options = OptOptions {
         max_steps: o.max_steps,
         ..OptOptions::default()
@@ -308,42 +403,45 @@ fn optimize(o: &OptimizeOptions) -> Result<(), String> {
             println!("Step        Energy      change   gradient max/rms      step max/rms");
         }
         first = false;
+        before_step(progress);
         show_step(progress);
         ControlFlow::Continue(())
     };
-    let run = optimize_with_history(
-        &molecule, &engine, &header, &options, &history, o.resume, watch,
-    );
-    let result = run.map_err(|error| match error {
+    let history = &files.history;
+    let run = optimize_with_history(molecule, model, &header, &options, history, o.resume, watch);
+    run.map_err(|error| match error {
         OptError::NotConverged { .. } => {
             format!("{error}; to go on, use --resume with a larger --max-steps")
         }
         _ => error.to_string(),
-    })?;
-    let mut record = engine
-        .record_at(&result.molecule)
-        .map_err(|e| e.to_string())?;
-    for warning in result.warnings {
-        if !record.warnings.contains(&warning) {
-            record.warnings.push(warning);
+    })
+}
+
+fn add_warnings(warnings: &mut Vec<String>, more: &[String]) {
+    for warning in more {
+        if !warnings.contains(warning) {
+            warnings.push(warning.clone());
         }
     }
+}
 
+/// Writes the final geometry and shows where everything is.
+fn finish(result: &Optimized, energy: f64, level: &str, files: &Files) -> Result<(), String> {
+    let m = &result.molecule;
     // It may have appeared during the run.
-    let written = refuse_existing(&out).and_then(|()| {
+    let written = refuse_existing(&files.out).and_then(|()| {
         let comment = format!(
-            "energy {:.8} hartree, method {}, basis {}, charge {}, multiplicity {}",
-            record.energy, record.method, record.basis, record.charge, record.multiplicity
+            "energy {energy:.8} hartree, {level}, charge {}, multiplicity {}",
+            m.charge(),
+            m.multiplicity()
         );
-        write_file(&out, &result.molecule, &comment).map_err(|e| e.to_string())
+        write_file(&files.out, m, &comment).map_err(|e| e.to_string())
     });
     println!("\nOptimized in {} steps", result.steps);
     if written.is_ok() {
-        println!("Geometry    {}", out.display());
+        println!("Geometry    {}", files.out.display());
     }
-    println!("History     {}\n", history.display());
-    show(&record);
-    save(&record, &o.options)?;
+    println!("History     {}\n", files.history.display());
     written
 }
 
@@ -469,7 +567,7 @@ fn show_tailored(record: &MtaRecord, title: &str) {
     for warning in &record.warnings {
         eprintln!("warning: {warning}");
     }
-    println!("\nMTA         {title}");
+    println!("MTA         {title}");
     let sizes = record.fragments.iter().map(Vec::len);
     match record.goodness_angstrom {
         Some(goodness) => {
