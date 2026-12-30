@@ -8,6 +8,9 @@ mod caps;
 mod error;
 mod fragmenter;
 mod goodness;
+mod model;
+mod parts;
+mod run;
 #[cfg(test)]
 mod samples;
 mod set;
@@ -19,6 +22,8 @@ pub use caps::Cap;
 pub use error::MtaError;
 pub use fragmenter::{FragmentLimits, Fragmenter, SphereFragmenter, relative_cost};
 pub use goodness::Goodness;
+pub use model::{MakeModel, MtaModel, MtaOptions, Watch};
+pub use run::{AtomRecord, MtaRecord, TermDone, TermKind, TermRecord};
 pub use set::FragmentSet;
 pub use signs::{Term, check_counts, signed_terms};
 pub use units::Units;

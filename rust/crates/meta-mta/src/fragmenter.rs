@@ -59,20 +59,27 @@ impl Fragmenter for SphereFragmenter {
 /// The estimated time to compute all terms, over that of the whole molecule.
 pub fn relative_cost(m: &Molecule, set: &FragmentSet) -> f64 {
     let is_hydrogen = |atom: usize| m.atoms()[atom].element.z() == 1;
-    let cost = |atoms: usize, hydrogens: usize, caps: usize| {
-        let size = (atoms - hydrogens) as f64 + HYDROGEN_WEIGHT * (hydrogens + caps) as f64;
-        size.powf(COST_EXPONENT)
-    };
+    let cost = |atoms: usize, hydrogens: usize| weight(atoms, hydrogens).powf(COST_EXPONENT);
     let atoms = m.atoms().len();
-    let whole = cost(atoms, (0..atoms).filter(|&a| is_hydrogen(a)).count(), 0);
+    let whole = cost(atoms, (0..atoms).filter(|&a| is_hydrogen(a)).count());
     let terms = set.terms().iter().zip(set.caps());
     let sum: f64 = terms
         .map(|(term, caps)| {
             let hydrogens = term.atoms.iter().filter(|&a| is_hydrogen(a)).count();
-            cost(term.atoms.len(), hydrogens, caps.len())
+            cost(term.atoms.len() + caps.len(), hydrogens + caps.len())
         })
         .sum();
     sum / whole
+}
+
+/// The size of a molecule as far as it decides the time of a calculation.
+pub(crate) fn size(m: &Molecule) -> f64 {
+    let hydrogens = m.atoms().iter().filter(|a| a.element.z() == 1).count();
+    weight(m.atoms().len(), hydrogens)
+}
+
+fn weight(atoms: usize, hydrogens: usize) -> f64 {
+    (atoms - hydrogens) as f64 + HYDROGEN_WEIGHT * hydrogens as f64
 }
 
 /// The units within reach of each atom.

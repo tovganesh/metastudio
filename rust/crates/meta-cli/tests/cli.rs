@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use meta_mta::MtaRecord;
 use meta_scf::RunRecord;
 
 const WATER: &str = "3
@@ -383,4 +384,154 @@ fn fragments_that_are_impossible() {
     }
     let kept = std::fs::read_to_string(folder.0.join("old.json")).unwrap();
     assert_eq!(kept, "keep");
+}
+
+/// Straight hexane, 20 atoms.
+fn hexane() -> String {
+    let up = |k: usize| if k % 2 == 1 { 1.0 } else { -1.0 };
+    let carbon = |k: usize| (1.2684 * k as f64, 0.4278 * up(k));
+    let mut text = String::from("20\n\n");
+    for k in 0..6 {
+        let (x, z) = carbon(k);
+        text += &format!("C {x} 0 {z}\n");
+        for y in [0.89, -0.89] {
+            text += &format!("H {x} {y} {}\n", z + 0.63 * up(k));
+        }
+    }
+    for (k, side) in [(0, -1.0), (5, 1.0)] {
+        let (x, z) = carbon(k);
+        text += &format!("H {} 0 {}\n", x + 0.9037 * side, z - 0.6095 * up(k));
+    }
+    text
+}
+
+fn energy_of(printed: &str) -> f64 {
+    let value = line(printed, "Energy ").strip_suffix(" hartree").unwrap();
+    value.parse().unwrap()
+}
+
+#[test]
+fn energy_and_gradient_from_fragments() {
+    let folder = Folder::new("mta");
+    std::fs::write(folder.0.join("hexane.xyz"), hexane()).unwrap();
+    let options = "hexane.xyz --method hf --basis sto-3g";
+    let run = |arguments: &str| {
+        let output = folder.run(arguments);
+        let error = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{arguments}: {error}");
+        (text(&output.stdout), error)
+    };
+    let full = energy_of(&run(&format!("energy {options}")).0);
+    let command = format!("gradient {options} --mta 3 --max-atoms 16 --json r.json");
+    let (printed, error) = run(&command);
+    assert_eq!(error, "");
+    let energy = energy_of(&printed);
+    assert!(
+        (energy - full).abs() < 1e-3 && energy != full,
+        "{energy} {full}"
+    );
+
+    let json = std::fs::read_to_string(folder.0.join("r.json")).unwrap();
+    let record: MtaRecord = serde_json::from_str(&json).unwrap();
+    assert!((record.energy - energy).abs() < 1e-8);
+    assert!(record.model.contains("STO-3G"), "{}", record.model);
+    assert_eq!(record.requested_most_atoms, Some(16));
+    assert_eq!(record.gradient.as_ref().unwrap().len(), 20);
+    assert_eq!(line(&printed, "Fragments "), "2, of 16 to 16 atoms");
+    assert_eq!(line(&printed, "Terms "), record.terms.len().to_string());
+    let goodness = record.goodness_angstrom.unwrap();
+    assert_eq!(line(&printed, "R-goodness "), format!("{goodness:.2} Å"));
+    for done in ["1/3 ", "2/3 ", "3/3 "] {
+        line(&printed, done);
+    }
+    let [x, ..] = record.gradient.unwrap()[19];
+    assert!(
+        printed
+            .trim_end()
+            .lines()
+            .last()
+            .unwrap()
+            .contains(&format!("{x:.8}"))
+    );
+
+    // The same fragments from a file.
+    run("fragment hexane.xyz --goodness 3 --max-atoms 16 --out f.json");
+    let (printed, _) = run(&format!(
+        "energy {options} --mta --fragments f.json --workers 2"
+    ));
+    assert!((energy_of(&printed) - energy).abs() < 1.1e-8);
+    assert!(!printed.contains("radient"), "{printed}");
+
+    let (_, error) = run(&format!("energy {options} --mta 1.6"));
+    assert!(
+        error.starts_with("warning: ") && error.contains("R-goodness"),
+        "{error}"
+    );
+}
+
+#[test]
+fn fragments_of_molecules_that_cannot_be_divided() {
+    let folder = Folder::new("mta-water");
+    let output = folder.run("energy water.xyz --method hf --basis 6-31G* --mta");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let printed = text(&output.stdout);
+    assert!(printed.contains("-75.97474826 hartree"), "{printed}");
+    assert_eq!(line(&printed, "Fragments "), "1, the whole molecule");
+
+    let cation = "energy water.xyz --method hf --basis sto-3g --multiplicity 2 --charge 1 --mta";
+    let output = folder.run(cation);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("charges of the atoms"));
+}
+
+#[test]
+fn tailoring_that_is_refused() {
+    let folder = Folder::new("mta-errors");
+    // Shorter than a bond.
+    std::fs::write(folder.0.join("hexane.xyz"), hexane()).unwrap();
+    let output = folder.run("energy hexane.xyz --method hf --basis sto-3g --mta 1.5");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("higher R-goodness"));
+    std::fs::write(folder.0.join("bad.json"), "{}").unwrap();
+    let basic = "water.xyz --method hf --basis sto-3g";
+    for (arguments, code, expected) in [
+        ("energy --max-atoms 10", 2, "--mta"),
+        ("energy --fragments bad.json", 2, "--mta"),
+        ("energy --workers 2", 2, "--mta"),
+        ("energy --radical-atoms 1", 2, "--mta"),
+        ("energy --published-gradient", 2, "--mta"),
+        ("energy --mta --radical-atoms 0", 2, "radical-atoms"),
+        (
+            "energy --mta --fragments bad.json --max-atoms 9",
+            2,
+            "--max-atoms",
+        ),
+        (
+            "energy --mta 3 --fragments bad.json",
+            1,
+            "leave out the distance",
+        ),
+        (
+            "energy --mta --fragments bad.json",
+            1,
+            "fragments in the file",
+        ),
+        ("energy --mta --fragments none.json", 1, "none.json"),
+        ("energy --mta -1", 1, "R-goodness"),
+        ("energy --mta --workers 0", 1, "workers"),
+        ("energy --mta --radical-atoms 1", 1, "multiplicity"),
+        (
+            "energy --mta --max-iter 1",
+            1,
+            "term 1, with atoms 1-3, failed",
+        ),
+        ("gradient --mta --density-fitting", 1, "density fitting"),
+    ] {
+        let (command, more) = arguments.split_once(' ').unwrap();
+        let output = folder.run(&format!("{command} {basic} {more}"));
+        let error = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{arguments}: {error}");
+        assert!(error.contains(expected), "{arguments}: {error}");
+        assert!(!text(&output.stdout).contains("Energy"), "{arguments}");
+    }
 }

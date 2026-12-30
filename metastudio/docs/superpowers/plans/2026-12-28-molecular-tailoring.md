@@ -93,6 +93,18 @@ Changed while building Tasks 1 to 4:
 | The whole molecule is not a candidate for the cheapest fragments; equal costs go to fewer terms | It is taken if mending clashes leads to it and it is cheapest; no rule for equal costs | It is then the right choice, and equal costs do not occur in practice |
 | `FragmentSet::new` completes nothing | It refuses fragments that split a unit | A file edited by hand can have them |
 
+Changed while building Tasks 5 to 8:
+
+| Plan | Built | Why |
+|---|---|---|
+| `limits` in `MtaOptions`; `last_record` | Limits are given with the fragmenter; `MtaModel::run` returns the record | Given fragments have no limits, and nobody needs a record twice |
+| Corrections for charges in `set.rs` | In `parts.rs`, which lists the calculations | `metastudio fragment` and its file stay about fragments alone |
+| Nothing about charged groups whose caps clash in a correction | An error that asks for a higher R-goodness | Its energy would be meaningless |
+| HF gradients checked for every component, to 1e-6 | Every component with a pair potential that also acts on the caps, to 1e-7; HF along four directions in which all atoms move, to 5e-6 | Seconds instead of a minute; the HF difference falls with the square of the step |
+| Clusters of 8 waters at 3 and 5 Å | At 2 and 3 Å | At 5 Å one fragment holds all of them |
+| `--mta 1.5` warns | `--mta 1.6` does; below the length of a bond it is an error | No fragment would hold the bond |
+| Nothing about a distance together with `--fragments` | A distance after `--mta` is refused with `--fragments` | The file decides |
+
 ## Conventions every task relies on (my call)
 
 - **Atoms count from 0** in the library and from 1 in files, messages and on the command line.
@@ -311,7 +323,7 @@ impl EnergyModel for MtaModel { /* surface = FragmentSet::id */ }
 - Energies are summed with compensation, since hundreds of terms of hundreds of hartree cancel.
 - The evaluation's warnings name the term they come from; the same warning from several terms appears once with their number.
 
-- [ ] **Step 1: Write the failing tests**, with a pair potential that costs nothing where that is enough
+- [x] **Step 1: Write the failing tests**, with a pair potential that costs nothing where that is enough
 
   - `one_fragment_is_the_molecule`: ethanol HF/STO-3G within 1e-10 hartree, gradient within 1e-9.
   - `gradient_is_the_derivative`: butane and N-methylacetamide in fragments made by hand, HF/STO-3G, every component against finite differences of the MTA energy to 1e-6 hartree/bohr.
@@ -320,8 +332,8 @@ impl EnergyModel for MtaModel { /* surface = FragmentSet::id */ }
   - `energy_does_not_depend_on_position`: turned and moved.
   - `errors_fall_with_goodness` (`#[ignore]`): Ac-(Gly)10-NHMe extended and α-helix, α-tocopherol, HF/STO-3G: at 5 Å below 0.3, 2 and 0.05 millihartree, and the helix above 3 millihartree at 3 Å.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `compute energies and gradients from fragments`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `compute energies and gradients from fragments`.
 
 ### Task 6: Running many fragments
 
@@ -333,7 +345,7 @@ impl EnergyModel for MtaModel { /* surface = FragmentSet::id */ }
 - **Careful settings** in the command and Python: no density to start from and three times the SCF iterations.
 - `MtaRecord` holds the geometry, options, mains, terms with coefficient, charge, multiplicity, energy, gradient, seconds and warnings, R-goodness, relative cost, total energy and gradient, seconds, program and version. It is `Serialize` and `Deserialize`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `workers_change_nothing`: 1, 2 and 5 workers give the same energy to 1e-10 hartree; each term is computed once; the largest starts first.
   - `a_failed_term_is_tried_again` with `careful` set, and its result is used.
@@ -341,8 +353,8 @@ impl EnergyModel for MtaModel { /* surface = FragmentSet::id */ }
   - `densities_are_reused_per_term`: a second geometry needs fewer SCF iterations in every term.
   - `the_record_is_complete`: the energies times coefficients add up to the total; it survives JSON.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `run fragments with workers and retries`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `run fragments with workers and retries`.
 
 ### Task 7: Charged groups and radicals
 
@@ -352,7 +364,7 @@ impl EnergyModel for MtaModel { /* surface = FragmentSet::id */ }
 - **Radicals:** a multiplicity above 1 needs `radical_atoms`, all in one unit. Terms that contain the unit get the multiplicity, the others are singlets. Without it: an error that says so.
 - A term whose charge and multiplicity do not fit its electrons is an error that names it. It means that a charge is on the wrong atom.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `pairs_that_share_a_fragment_get_no_correction`, nitro groups neither.
   - `three_charged_groups`: the right terms with coefficients, by hand.
@@ -360,8 +372,8 @@ impl EnergyModel for MtaModel { /* surface = FragmentSet::id */ }
   - `zwitterion` (`#[ignore]`): H3N⁺-(Gly)12-COO⁻ at HF/STO-3G and 4 Å: error below 5 millihartree with the correction and above 10 without.
   - `radicals`: the pentyl radical in fragments, within 1 millihartree of the full calculation; a missing `radical_atoms` is an error.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `treat charged groups and radicals`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `treat charged groups and radicals`.
 
 ### Task 8: Command line and Python, and PR 2
 
@@ -385,14 +397,14 @@ ms.fragment(mol, goodness=4.0, max_atoms=None)    # dictionary, as the file of `
 - Dipoles and charges are not given with MTA. `--density-fitting` works for energies, as without MTA.
 - `--json` writes the `MtaRecord`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - Command line, HF/STO-3G: hexane with `--mta 3 --max-atoms 14` agrees with the full energy within 1 millihartree and with its record; `--fragments` with the file of `metastudio fragment` gives the same energy to 1e-9; `--mta` with a molecule that is one unit equals the full energy; `--mta 1.5` warns; options of MTA without `--mta` are refused.
   - Python: the same energy as the command within 1e-8; Ctrl+C stops between terms.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Break a scratch copy on purpose: coefficient ignored, caps' share of the gradient not passed back, wrong charge of a term, retry left out, correction for pairs that share a fragment. Strengthen the tests where nothing notices.
-- [ ] **Step 6:** Run everything, with the ignored tests. Commit: `add MTA to the command line and Python`. Open **PR 2**.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Break a scratch copy on purpose: coefficient ignored, caps' share of the gradient not passed back, wrong charge of a term, retry left out, correction for pairs that share a fragment. Strengthen the tests where nothing notices.
+- [x] **Step 6:** Run everything, with the ignored tests. Commit: `add MTA to the command line and Python`. Open **PR 2**.
 
 ### Task 9: Optimizing with fragments
 

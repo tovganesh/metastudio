@@ -86,6 +86,13 @@ impl QmEngine {
         }
     }
 
+    /// The same with more iterations, for a calculation that failed.
+    #[must_use]
+    pub fn careful(mut self) -> Self {
+        self.options.max_iter = self.options.max_iter.saturating_mul(3);
+        self
+    }
+
     fn reference_for(&self, m: &Molecule) -> Reference {
         self.reference.unwrap_or(match m.multiplicity() {
             1 => Reference::Restricted,

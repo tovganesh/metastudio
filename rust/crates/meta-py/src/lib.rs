@@ -2,14 +2,20 @@
 
 use std::ops::ControlFlow;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use meta_basis::AngularKind;
 use meta_mol::{BOHR_IN_ANGSTROM, Need, read_file, write_file};
+use meta_mta::{
+    FragmentLimits, FragmentSet, Fragmenter, MakeModel, MtaModel, MtaOptions, SphereFragmenter,
+};
 use meta_opt::{Header, OptOptions, Progress, optimize, optimize_with_history};
 use meta_scf::{GridSpec, QmEngine, RunRecord, ScfOptions, Theory};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
+use serde::Serialize;
 
 create_exception!(
     metastudio,
@@ -27,8 +33,11 @@ fn array<'py>(py: Python<'py>, rows: &[[f64; 3]]) -> PyResult<Bound<'py, PyAny>>
     py.import("numpy")?.call_method1("array", (rows,))
 }
 
-fn dictionary<'py>(py: Python<'py>, record: &RunRecord) -> PyResult<Bound<'py, PyAny>> {
-    let text = serde_json::to_string(record).map_err(failure)?;
+fn dictionary<'py>(py: Python<'py>, record: &impl Serialize) -> PyResult<Bound<'py, PyAny>> {
+    from_json(py, &serde_json::to_string(record).map_err(failure)?)
+}
+
+fn from_json<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
     py.import("json")?.call_method1("loads", (text,))
 }
 
@@ -214,27 +223,200 @@ impl Qm {
     fn run(&self, py: Python, molecule: &Molecule, need: Need) -> PyResult<Calculation> {
         // Other Python threads can run meanwhile.
         py.detach(|| self.0.run(&molecule.0, need))
-            .map(Calculation)
             .map_err(failure)
+            .and_then(|record| {
+                let title = format!("{}/{}", record.method, record.basis);
+                let text = serde_json::to_string(&record).map_err(failure)?;
+                Ok(Calculation {
+                    title,
+                    energy: record.energy,
+                    gradient: record.gradient,
+                    record: text,
+                })
+            })
     }
+}
+
+/// The molecular tailoring approach: a large molecule from overlapping fragments, each computed
+/// with the QM engine given.
+///
+/// goodness is how far around every atom some fragment reaches, in ångström, by default 4.
+/// max_atoms limits the size of a fragment. fragments uses those of fragment() instead, as its
+/// dictionary or the path of a file. workers fragments are computed at the same time.
+/// published_gradient leaves out the caps, as in 2006. radical_atoms, counted from 1, carry the
+/// unpaired electrons.
+#[pyclass(name = "MTA", frozen, module = "metastudio")]
+struct Mta {
+    engine: QmEngine,
+    limits: FragmentLimits,
+    /// The text of a file of fragments.
+    fragments: Option<String>,
+    options: MtaOptions,
+}
+
+const DEFAULT_GOODNESS: f64 = 4.0;
+
+#[pymethods]
+impl Mta {
+    #[new]
+    #[pyo3(signature = (engine, *, goodness=None, max_atoms=None, fragments=None, workers=1, published_gradient=false, radical_atoms=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        engine: &Qm,
+        goodness: Option<f64>,
+        max_atoms: Option<usize>,
+        fragments: Option<&Bound<PyAny>>,
+        workers: usize,
+        published_gradient: bool,
+        radical_atoms: Option<Vec<usize>>,
+    ) -> PyResult<Self> {
+        if fragments.is_some() && (goodness.is_some() || max_atoms.is_some()) {
+            return Err(PyValueError::new_err(
+                "give either fragments, or goodness and max_atoms to choose them",
+            ));
+        }
+        let radical_atoms = radical_atoms.unwrap_or_default();
+        if radical_atoms.contains(&0) {
+            return Err(PyValueError::new_err("radical_atoms count from 1"));
+        }
+        Ok(Self {
+            engine: engine.0.clone(),
+            limits: limits(goodness.unwrap_or(DEFAULT_GOODNESS), max_atoms),
+            fragments: fragments.map(fragments_text).transpose()?,
+            options: MtaOptions {
+                workers,
+                published_gradient,
+                radical_atoms: radical_atoms.iter().map(|atom| atom - 1).collect(),
+                model: String::new(),
+            },
+        })
+    }
+
+    /// Computes the energy.
+    fn energy(&self, py: Python, molecule: &Molecule) -> PyResult<Calculation> {
+        self.run(py, molecule, Need::Energy)
+    }
+
+    /// Computes the energy and its derivative with respect to the positions of the atoms.
+    fn gradient(&self, py: Python, molecule: &Molecule) -> PyResult<Calculation> {
+        self.run(py, molecule, Need::Gradient)
+    }
+}
+
+impl Mta {
+    fn run(&self, py: Python, molecule: &Molecule, need: Need) -> PyResult<Calculation> {
+        if self.engine.options.density_fitting && need == Need::Gradient {
+            return Err(failure(
+                "there are no gradients with density fitting; turn it off",
+            ));
+        }
+        let m = molecule.0.clone().with_connectivity().map_err(failure)?;
+        let options = MtaOptions {
+            model: self.engine.label(&m).map_err(failure)?,
+            ..self.options.clone()
+        };
+        let engine = self.engine.clone();
+        let make: MakeModel = Box::new(move |careful| {
+            let engine = engine.clone();
+            if careful {
+                Box::new(engine.careful())
+            } else {
+                Box::new(engine.reusing_density())
+            }
+        });
+        let model = match &self.fragments {
+            Some(text) => {
+                let set = FragmentSet::from_json(text, &m).map_err(failure)?;
+                MtaModel::with_fragments(set, options, make)
+            }
+            None => {
+                let fragmenter = Box::new(SphereFragmenter);
+                MtaModel::new(fragmenter, self.limits.clone(), options, make)
+            }
+        };
+        // Ctrl-C stops the run after the present fragment.
+        let interrupt = Arc::new(Mutex::new(None));
+        let found = Arc::clone(&interrupt);
+        let model = model.watched_by(Box::new(move |_| {
+            match Python::attach(|py| py.check_signals()) {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(error) => {
+                    *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+                    ControlFlow::Break("interrupted".to_string())
+                }
+            }
+        }));
+        let result = py.detach(|| model.run(&m, need));
+        let mut interrupt = interrupt.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(error) = interrupt.take() {
+            return Err(error);
+        }
+        let record = result.map_err(failure)?;
+        Ok(Calculation {
+            title: format!("MTA {}/{}", self.engine.theory.name(), self.engine.basis),
+            energy: record.energy,
+            record: serde_json::to_string(&record).map_err(failure)?,
+            gradient: record.gradient,
+        })
+    }
+}
+
+fn limits(goodness: f64, most_atoms: Option<usize>) -> FragmentLimits {
+    FragmentLimits {
+        goodness: goodness / BOHR_IN_ANGSTROM,
+        most_atoms,
+    }
+}
+
+/// From the dictionary of [`fragment`] or a path.
+fn fragments_text(fragments: &Bound<PyAny>) -> PyResult<String> {
+    if fragments.is_instance_of::<PyDict>() {
+        let json = fragments.py().import("json")?;
+        return json.call_method1("dumps", (fragments,))?.extract();
+    }
+    let path: PathBuf = fragments.extract()?;
+    std::fs::read_to_string(&path)
+        .map_err(|e| failure(format!("cannot read {}: {e}", path.display())))
+}
+
+/// Divides a molecule into overlapping fragments, for MTA. The dictionary has the fragments, their
+/// overlaps with signs, the R-goodness reached and the estimated cost. Atoms count from 1.
+#[pyfunction]
+#[pyo3(signature = (molecule, goodness=DEFAULT_GOODNESS, max_atoms=None))]
+fn fragment<'py>(
+    py: Python<'py>,
+    molecule: &Molecule,
+    goodness: f64,
+    max_atoms: Option<usize>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let m = molecule.0.clone().with_connectivity().map_err(failure)?;
+    let limits = limits(goodness, max_atoms);
+    let set = py.detach(|| SphereFragmenter.fragment(&m, &limits));
+    from_json(py, &set.map_err(failure)?.to_json(&m))
 }
 
 /// What a calculation found.
 #[pyclass(name = "Result", frozen, module = "metastudio")]
-struct Calculation(RunRecord);
+struct Calculation {
+    title: String,
+    energy: f64,
+    gradient: Option<Vec<[f64; 3]>>,
+    /// As JSON.
+    record: String,
+}
 
 #[pymethods]
 impl Calculation {
     /// In hartree.
     #[getter]
     fn energy(&self) -> f64 {
-        self.0.energy
+        self.energy
     }
 
     /// NumPy array of one row per atom in hartree/bohr, or None if it was not asked for.
     #[getter]
     fn gradient<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
-        let Some(gradient) = &self.0.gradient else {
+        let Some(gradient) = &self.gradient else {
             return Ok(None);
         };
         array(py, gradient).map(Some)
@@ -243,14 +425,11 @@ impl Calculation {
     /// Dictionary of all settings and results, in atomic units.
     #[getter]
     fn record<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        dictionary(py, &self.0)
+        from_json(py, &self.record)
     }
 
     fn __repr__(&self) -> String {
-        format!(
-            "<Result of {}/{}: {:.8} hartree>",
-            self.0.method, self.0.basis, self.0.energy
-        )
+        format!("<Result of {}: {:.8} hartree>", self.title, self.energy)
     }
 }
 
@@ -299,6 +478,8 @@ fn metastudio(m: &Bound<PyModule>) -> PyResult<()> {
     m.add("CalculationError", m.py().get_type::<CalculationError>())?;
     m.add_class::<Molecule>()?;
     m.add_class::<Qm>()?;
+    m.add_class::<Mta>()?;
+    m.add_function(wrap_pyfunction!(fragment, m)?)?;
     m.add_class::<Calculation>()?;
     m.add_class::<Optimization>()
 }

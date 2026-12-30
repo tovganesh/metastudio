@@ -19,6 +19,7 @@ meta-mta.workspace = true
 meta-opt.workspace = true
 meta-scf.workspace = true
 rayon.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lints]

@@ -202,17 +202,18 @@ impl FragmentSet {
     fn clashes(&self, m: &Molecule) -> Vec<(usize, usize, usize)> {
         let mut clashes = Vec::new();
         for (term, caps) in self.caps.iter().enumerate() {
-            let positions: Vec<[f64; 3]> = caps.iter().map(|c| c.position(m)).collect();
-            for j in 0..caps.len() {
-                for i in 0..j {
-                    if distance(positions[i], positions[j]) < CLASH {
-                        clashes.push((term, caps[i].removed, caps[j].removed));
-                    }
-                }
-            }
+            clashes.extend(clash(m, caps).map(|(a, b)| (term, a, b)));
         }
         clashes
     }
+}
+
+/// Pairs of removed atoms whose caps are too close to each other.
+pub(crate) fn clash(m: &Molecule, caps: &[Cap]) -> impl Iterator<Item = (usize, usize)> {
+    let positions: Vec<[f64; 3]> = caps.iter().map(|c| c.position(m)).collect();
+    let pairs = (0..caps.len()).flat_map(|j| (0..j).map(move |i| (i, j)));
+    let close = pairs.filter(move |&(i, j)| distance(positions[i], positions[j]) < CLASH);
+    close.map(|(i, j)| (caps[i].removed, caps[j].removed))
 }
 
 /// The part of the file that is read.

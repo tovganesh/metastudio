@@ -2,9 +2,9 @@
 
 The current version of MeTA Studio, written from the ground up. So far it is a quantum chemistry
 engine: Hartree-Fock and density functional energies, gradients and optimized geometries, from the
-command line, from Python, and as Rust libraries. The molecular tailoring approach is under way: it
-can already divide molecules, but not yet compute with the fragments. It and the desktop
-application are described in the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md).
+command line, from Python, and as Rust libraries. The molecular tailoring approach (MTA) computes
+energies and gradients of large molecules from overlapping fragments; optimizing with it comes
+next. It and the desktop application are described in the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md).
 
 ## Use
 
@@ -38,6 +38,21 @@ size expected to be fastest is chosen. Bonds are never cut in rings of up to 8 a
 or to hydrogen. An XYZ file has no bonds, so they are found from distances, and charged groups other
 than ammonium and carboxylate need an SDF file that gives their charges.
 
+`--mta` computes the energy or gradient from such fragments, each with hydrogen caps in place of
+what was cut off:
+
+```
+target/release/metastudio gradient taxol.sdf --method hf --basis "6-31G*" --mta 4
+target/release/metastudio gradient taxol.sdf --method hf --basis "6-31G*" --mta --fragments taxol-fragments.json
+```
+
+The number is the R-goodness, 4 Å if left out. `--workers` computes several fragments at the same
+time, which gains little, because one already uses all threads. A fragment that fails is tried once
+more with more SCF iterations. If that fails too, there is no energy, and the message names its
+atoms. The gradient is the exact derivative of the energy; `--published-gradient` leaves out the
+caps, as in the article of 2006. A molecule with unpaired electrons needs `--radical-atoms`, all in
+one group of atoms that is never cut. The JSON file has the energy and gradient of every fragment.
+
 For Python 3.10 or later:
 
 ```
@@ -57,6 +72,11 @@ r = ms.QM(method="hf", basis="6-31g*").optimize(mol, history="water.jsonl")
 r.steps, r.energy
 r.molecule.positions             # NumPy array, ångström
 r.molecule.to_file("water-opt.xyz")
+
+mol = ms.Molecule.from_file("taxol.sdf")
+r = ms.MTA(ms.QM("hf", "6-31g*"), goodness=4.0).gradient(mol)
+r.energy, r.record["terms"]
+ms.fragment(mol, goodness=4.0)   # dictionary; MTA also takes it as fragments=
 ```
 
 Failures raise `metastudio.CalculationError`. Set `RAYON_NUM_THREADS` to limit the threads.
@@ -69,6 +89,7 @@ orbitals and densities on a grid, and cube files.
 | | |
 |---|---|
 | Methods | Hartree-Fock (`hf`), `svwn5`, `pbe`, `pbe0`, `b3lyp5`, `b3lyp-rpa`; restricted for singlets, otherwise unrestricted |
+| Large molecules | MTA energies and gradients with any of the methods, with a correction for charged groups in different fragments |
 | Results | Energy, analytic gradient, geometry of lowest energy, dipole, Mulliken charges; from Rust also orbitals, density and electrostatic potential on a grid |
 | Basis sets | STO-3G, 3-21G, the 6-31G and 6-311G families, cc-pVDZ, cc-pVTZ, def2-SVP, def2-TZVP |
 | Elements | At most H to Kr, all electrons; each basis set has its own range |
@@ -93,6 +114,18 @@ Checked against [PySCF](https://pyscf.org) 2.15.1, whose results are stored in `
 | Density functional energies on the same grid, 10 molecules with 5 functionals | 1e-7 hartree |
 | Density-fitted energies, 4 cases | 1e-7 hartree |
 | Gradients, the same molecules, and finite differences | 1e-6 hartree/bohr |
+
+MTA was compared with the full calculation at HF/STO-3G, in millihartree:
+
+| | R-goodness asked for | Error |
+|---|---|---|
+| Ac-(Gly)10-NHMe, extended | 3 Å | 1.12 |
+| | 5 Å | 0.19 |
+| Ac-(Gly)10-NHMe, α-helix | 3 Å | 9.44 |
+| | 5 Å | 0.002 |
+| α-tocopherol | 3 Å | 0.006 |
+| | 5 Å | 0.001 |
+| Zwitterionic (Gly)12, extended | 4 Å | 4.56; 16.84 without the correction for charged groups |
 
 Optimized geometries were compared with those of [geomeTRIC](https://github.com/leeping/geomeTRIC)
 1.1.1 for 36 molecules, ions and clusters at HF/6-31G(d). Energies agree within 2e-6 hartree and
@@ -131,8 +164,11 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
   a point that is not a minimum, as flat urea does. Move the atoms a little if in doubt; checking
   needs second derivatives, which come later.
 - No constraints, transition states or periodic systems.
+- MTA has no error bound: check a new kind of molecule with a higher R-goodness. Compact molecules
+  need more of it than extended ones, and may then take longer than without fragments. MTA gives no
+  dipole or charges, and does not optimize geometries yet.
 - In Python, Ctrl+C takes effect only when the calculation has ended, or the present step of an
-  optimization.
+  optimization, or the present fragment.
 - The potential on a grid is computed point by point and is slow for large molecules.
 
 ## Development
@@ -144,7 +180,7 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
 | `meta-ints` | Integrals and their derivatives; `codegen` writes the kernels during the build |
 | `meta-scf` | SCF, functionals, gradients, properties, the engine |
 | `meta-opt` | Geometry optimization with any energy model |
-| `meta-mta` | The molecular tailoring approach: so far fragments, their signs and caps |
+| `meta-mta` | The molecular tailoring approach: fragments, their signs and caps, energies and gradients |
 | `meta-cli` | The `metastudio` command |
 | `meta-py` | The `metastudio` Python package |
 
