@@ -84,6 +84,15 @@ Not tried: an optimization with MTA, density functionals, anything above 126 ato
 | 6.10: γ-cyclodextrin from a PDB entry | α-Cyclodextrin stands for large rings; γ stays on the list | It is in place, and its full calculation is cheaper |
 | 6.10: each structure is optimized first | Polyglycine keeps its generated geometry | An α-helix in vacuum may not stay one |
 
+Changed while building Tasks 1 to 4:
+
+| Plan | Built | Why |
+|---|---|---|
+| Units as in section 6.1 | An oxygen or sulfur with no other neighbour also stays with the atom it is bonded to | Files give carboxylate, nitro and sulfone groups single bonds, and a cut there would make another group |
+| −1 for an oxygen of any carbon with two such oxygens | Only if that carbon has a third neighbour | Carbon dioxide has no charge |
+| The whole molecule is not a candidate for the cheapest fragments; equal costs go to fewer terms | It is taken if mending clashes leads to it and it is cheapest; no rule for equal costs | It is then the right choice, and equal costs do not occur in practice |
+| `FragmentSet::new` completes nothing | It refuses fragments that split a unit | A file edited by hand can have them |
+
 ## Conventions every task relies on (my call)
 
 - **Atoms count from 0** in the library and from 1 in files, messages and on the command line.
@@ -142,7 +151,7 @@ impl Molecule {
 - **Multiple bond:** closer than 0.945 times that sum, and both atoms have fewer neighbours than usual: C and Si 4, N and B 3, O and S 2, P 5. Its order is given as `Double`; aromatic bonds are not told apart, since both are never cut.
 - **Charges from bonds:** +1 for nitrogen with four neighbours; −1 for one oxygen of a carbon with two oxygens that have no other neighbour. If they do not add up to the molecule's charge: `MolError::UnclearCharges`, which asks for an SDF file with charges.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `distances_give_the_file_s_units`: for every file in `benchmarks/molecules/*.sdf` and every geometry of `meta-opt/tests/geometries` with an SDF original, each bond of the file is found and no other.
   - `multiple_bonds_are_recognized`: no single bond between ring systems or in β-carotene's chain counts as multiple; every double and triple bond of the files does, and every aromatic ring has no bond that is neither.
@@ -150,9 +159,9 @@ impl Molecule {
   - `charges_of_the_file_are_kept`: `M  CHG` lines and the atom block.
   - `small_rings`: norbornane, naphthalene (each bond), cyclodextrin's large ring (not small), its glucose rings (small).
 
-- [ ] **Step 2:** Run `cargo test --release -p meta-mol`. Expected: FAIL.
-- [ ] **Step 3:** Implement. **Step 4:** Expected: pass, and the workspace too.
-- [ ] **Step 5:** Commit: `find bonds and charges from distances`.
+- [x] **Step 2:** Run `cargo test --release -p meta-mol`. Expected: FAIL.
+- [x] **Step 3:** Implement. **Step 4:** Expected: pass, and the workspace too.
+- [x] **Step 5:** Commit: `find bonds and charges from distances`.
 
 ### Task 2: Units and signs
 
@@ -176,15 +185,15 @@ pub fn check_counts(m: &Molecule, terms: &[Term]) -> Result<(), MtaError>;
 - Units as in section 6.1: every bond to hydrogen, every multiple bond and every bond in a ring of up to 8 atoms holds its atoms together.
 - `check_counts`: net count of exactly 1 for every atom, every bond, and every pair of atoms that shares a term.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `units_of_known_molecules`: α-tocopherol 22 units, taxol 25 with the largest of 30 atoms, cholesterol 12 with the largest of 39, α-cyclodextrin 36.
   - `signs_match_brute_force`: 1,500 random sets of 2 to 7 fragments, against the alternating sum over all combinations written out in the test.
   - `long_chains_are_fast`: 400 fragments in a chain give 799 terms in under 1 s.
   - `wrong_counts_are_found`: a coefficient changed by 1, a term left out, a bond that no fragment holds.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add units and signed terms`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add units and signed terms`.
 
 ### Task 3: Caps and R-goodness
 
@@ -214,7 +223,7 @@ pub struct Goodness { pub each: Vec<f64>, pub lowest: f64, pub lowest_without_pe
 - **A clash** is two caps of a term closer than 1.2 Å. The units of both removed atoms are added to every main fragment that contains the term, contained fragments are removed, and everything is built again, until nothing clashes. If a main fragment then exceeds `most`: `MtaError::TooLarge`, naming the atoms.
 - `id` is a 64-bit FNV-1a hash of the sorted terms, because Rust's own hash may change between versions.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `caps_are_on_the_bond`: distance and direction for C–C and C–O, both ways.
   - `passed_back_gradient_is_the_derivative`: for a random linear function of a cap's position, against finite differences to 1e-8.
@@ -223,8 +232,8 @@ pub struct Goodness { pub each: Vec<f64>, pub lowest: f64, pub lowest_without_pe
   - `growth_beyond_the_limit_is_an_error` with the atoms' numbers.
   - `id_depends_on_the_terms_only`: not on the order of the fragments; a stored value for one set.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add caps and R-goodness`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add caps and R-goodness`.
 
 ### Task 4: Automatic fragmentation, and PR 1
 
@@ -261,7 +270,7 @@ Cost         about 0.9 of the whole molecule
 - **The file** has the atoms' symbols, the mains and terms with atoms counted from 1, R-goodness and cost. Reading takes the mains and builds the rest again, so a file edited by hand cannot bring wrong signs. Another molecule's file is refused.
 - The command's default for `--goodness` is 4 Å.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `requests_are_met`: the six `.sdf` benchmarks at 2, 3, 4 and 5 Å, with and without a limit of 60 where it is possible: R-goodness at least the request, right counts, no clash.
   - `order_of_atoms_does_not_matter`: α-tocopherol with its atoms shuffled gives the same fragments; so does a turned and moved one.
@@ -273,9 +282,9 @@ Cost         about 0.9 of the whole molecule
   - Command line: the numbers printed agree with the file; an XYZ file works; errors exit with 1 and one line.
   - All six molecules at 4 Å take under 5 s together in a release build.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Break a scratch copy on purpose, one change at a time: sign of the overlap, counts not checked, clash distance, clashes looked for only in mains, contained fragments kept, ties broken by list order. Strengthen the tests where nothing notices.
-- [ ] **Step 6:** Run the workspace tests, portable SIMD, fmt and clippy. Commit: `fragment molecules automatically`. Open **PR 1**.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Break a scratch copy on purpose, one change at a time: sign of the overlap, counts not checked, clash distance, clashes looked for only in mains, contained fragments kept, ties broken by list order. Strengthen the tests where nothing notices.
+- [x] **Step 6:** Run the workspace tests, portable SIMD, fmt and clippy. Commit: `fragment molecules automatically`. Open **PR 1**.
 
 ### Task 5: Energy and gradient
 

@@ -891,6 +891,7 @@ dependencies = [
  "clap",
  "meta-basis",
  "meta-mol",
+ "meta-mta",
  "meta-opt",
  "meta-scf",
  "rayon",
@@ -916,6 +917,17 @@ name = "meta-mol"
 version = "0.1.0"
 dependencies = [
  "approx",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "meta-mta"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "meta-mol",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
 ]
 

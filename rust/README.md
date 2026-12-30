@@ -2,9 +2,9 @@
 
 The current version of MeTA Studio, written from the ground up. So far it is a quantum chemistry
 engine: Hartree-Fock and density functional energies, gradients and optimized geometries, from the
-command line, from Python, and as Rust libraries. The molecular tailoring approach and the desktop
-application come next; the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md)
-describes them.
+command line, from Python, and as Rust libraries. The molecular tailoring approach is under way: it
+can already divide molecules, but not yet compute with the fragments. It and the desktop
+application are described in the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md).
 
 ## Use
 
@@ -24,6 +24,19 @@ energy. The JSON file records every setting next to the results.
 `optimize` writes the final geometry to `ethanol-opt.xyz` and every step to `ethanol-opt.jsonl`,
 beside the input. If it is stopped or runs out of steps, the same command with `--resume` goes on
 where it was; `--max-steps` counts the earlier steps too. Neither file is ever overwritten.
+
+`fragment` divides a large molecule for the molecular tailoring approach:
+
+```
+target/release/metastudio fragment taxol.sdf --goodness 4 --out taxol-fragments.json
+```
+
+It shows the fragments, their overlaps with the sign each has in the sum, the R-goodness reached,
+and the estimated cost relative to the whole molecule. `--goodness` is how far around every atom
+some fragment must reach, in ångström. `--max-atoms` limits the size of a fragment; without it, the
+size expected to be fastest is chosen. Bonds are never cut in rings of up to 8 atoms, if multiple,
+or to hydrogen. An XYZ file has no bonds, so they are found from distances, and charged groups other
+than ammonium and carboxylate need an SDF file that gives their charges.
 
 For Python 3.10 or later:
 
@@ -131,6 +144,7 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
 | `meta-ints` | Integrals and their derivatives; `codegen` writes the kernels during the build |
 | `meta-scf` | SCF, functionals, gradients, properties, the engine |
 | `meta-opt` | Geometry optimization with any energy model |
+| `meta-mta` | The molecular tailoring approach: so far fragments, their signs and caps |
 | `meta-cli` | The `metastudio` command |
 | `meta-py` | The `metastudio` Python package |
 

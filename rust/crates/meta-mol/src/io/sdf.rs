@@ -38,13 +38,13 @@ pub(super) fn read_sdf_with_charge(
     let first_property = first_bond + bond_count;
 
     let mut atoms = Vec::new();
-    let mut atom_block_charge = 0;
+    let mut atom_block_charges = Vec::new();
     for index in first_atom..first_bond {
         let text = line(index, "its last atom")?;
         let symbol = text.get(31..34).or(text.get(31..)).unwrap_or("").trim();
         let xyz = [text.get(0..10), text.get(10..20), text.get(20..30)];
         atoms.push(atom(index, symbol, xyz)?);
-        atom_block_charge += match text.get(36..39).map_or("", str::trim) {
+        atom_block_charges.push(match text.get(36..39).map_or("", str::trim) {
             // 4 marks a radical, which has no charge.
             "" | "0" | "4" => 0,
             "1" => 3,
@@ -57,7 +57,7 @@ pub(super) fn read_sdf_with_charge(
                 let message = format!("unknown charge code \"{other}\"");
                 return Err(parse_error(index, message));
             }
-        };
+        });
     }
 
     let mut bonds = Vec::new();
@@ -83,35 +83,37 @@ pub(super) fn read_sdf_with_charge(
     }
 
     // Any charge or radical line replaces every charge in the atom block.
-    let mut listed_charge = None;
+    let mut listed_charges = None;
     for index in first_property.. {
         let text = line(index, "its M  END line")?;
         if text.starts_with("M  END") {
             break;
         }
         if text.starts_with("M  RAD") {
-            listed_charge.get_or_insert(0);
+            listed_charges.get_or_insert_with(|| vec![0; atom_count]);
         } else if let Some(entries) = text.strip_prefix("M  CHG") {
-            *listed_charge.get_or_insert(0) += charge_line(index, entries, atom_count)?;
+            let charges = listed_charges.get_or_insert_with(|| vec![0; atom_count]);
+            charge_line(index, entries, charges)?;
         }
     }
 
-    let charge = charge.or(listed_charge).unwrap_or(atom_block_charge);
-    Ok(Molecule::new(atoms, charge, multiplicity)?.with_bonds(bonds))
+    let charges: Vec<i32> = listed_charges.unwrap_or(atom_block_charges);
+    let charge = charge.unwrap_or_else(|| charges.iter().sum());
+    let molecule = Molecule::new(atoms, charge, multiplicity)?;
+    Ok(molecule.with_bonds(bonds).with_formal_charges(charges))
 }
 
-/// Sums a charge line: a count, then pairs of atom number and charge.
-fn charge_line(index: usize, entries: &str, atom_count: usize) -> Result<i32, MolError> {
+/// Reads a charge line: a count, then pairs of atom number and charge.
+fn charge_line(index: usize, entries: &str, charges: &mut [i32]) -> Result<(), MolError> {
     let mut fields = entries.split_whitespace();
     let count: usize = number(index, fields.next(), "the number of charges")?;
-    let mut total = 0;
     for _ in 0..count {
-        atom_index(index, fields.next(), atom_count)?;
+        let atom = atom_index(index, fields.next(), charges.len())?;
         // The format allows -15 to 15.
         let charge: i8 = number(index, fields.next(), "a charge")?;
-        total += i32::from(charge);
+        charges[atom] += i32::from(charge);
     }
-    Ok(total)
+    Ok(())
 }
 
 /// Reads an atom number, counted from 1 in the file and from 0 here.

@@ -33,6 +33,7 @@ pub struct Molecule {
     charge: i32,
     multiplicity: u32,
     bonds: Vec<Bond>,
+    formal_charges: Vec<i32>,
 }
 
 impl Molecule {
@@ -46,6 +47,7 @@ impl Molecule {
             charge,
             multiplicity,
             bonds: Vec::new(),
+            formal_charges: Vec::new(),
         };
         let electrons = molecule.electron_count();
         if electrons <= 0 {
@@ -64,6 +66,12 @@ impl Molecule {
     /// Attaches bonds read from a file. The reader has checked the indices.
     pub(crate) fn with_bonds(mut self, bonds: Vec<Bond>) -> Self {
         self.bonds = bonds;
+        self
+    }
+
+    /// Attaches the charge of every atom.
+    pub(crate) fn with_formal_charges(mut self, charges: Vec<i32>) -> Self {
+        self.formal_charges = charges;
         self
     }
 
@@ -87,9 +95,15 @@ impl Molecule {
         (beta + unpaired, beta)
     }
 
-    /// Bonds given by the file the molecule came from, else empty.
+    /// Bonds given by the file the molecule came from or found by
+    /// [`with_connectivity`](Self::with_connectivity), else empty.
     pub fn bonds(&self) -> &[Bond] {
         &self.bonds
+    }
+
+    /// The charge assigned to each atom, from the same sources as the bonds; empty if unknown.
+    pub fn formal_charges(&self) -> &[i32] {
+        &self.formal_charges
     }
 
     pub fn nuclear_repulsion(&self) -> f64 {
@@ -160,7 +174,7 @@ fn charge_product(a: &Atom, b: &Atom) -> f64 {
     f64::from(a.element.z()) * f64::from(b.element.z())
 }
 
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let square: f64 = (0..3).map(|k| (a[k] - b[k]).powi(2)).sum();
     square.sqrt()
 }

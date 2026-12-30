@@ -2,6 +2,7 @@
 //!
 //! Coordinates are in bohr and energies in hartree. Files are in ångström.
 
+mod bonds;
 mod element;
 mod error;
 mod io;

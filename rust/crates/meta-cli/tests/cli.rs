@@ -272,3 +272,115 @@ fn optimizations_that_cannot_start() {
         assert_eq!(files, 1, "{more} left a file");
     }
 }
+
+/// The value after a name at the start of a line.
+fn line<'a>(printed: &'a str, name: &str) -> &'a str {
+    let found = printed.lines().find_map(|line| line.strip_prefix(name));
+    found
+        .unwrap_or_else(|| panic!("no {name} in {printed}"))
+        .trim()
+}
+
+const TOCOPHEROL: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../metastudio/benchmarks/molecules/alpha-tocopherol.sdf"
+);
+
+#[test]
+fn fragments_of_a_molecule() {
+    let folder = Folder::new("fragments");
+    std::fs::copy(TOCOPHEROL, folder.0.join("toco.sdf")).unwrap();
+    let output = folder.run("fragment toco.sdf --goodness 3 --max-atoms 40 --out f.json");
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+    let printed = text(&output.stdout);
+
+    // What is printed agrees with the file.
+    let json = std::fs::read_to_string(folder.0.join("f.json")).unwrap();
+    let file: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let fragments = file["fragments"].as_array().unwrap();
+    let sizes = fragments.iter().map(|f| f.as_array().unwrap().len());
+    let (least, most) = (sizes.clone().min().unwrap(), sizes.max().unwrap());
+    assert!(fragments.len() > 1 && most <= 40);
+    let expected = format!("{}, of {least} to {most} atoms", fragments.len());
+    assert_eq!(line(&printed, "Fragments "), expected);
+    let terms = file["terms"].as_array().unwrap();
+    assert_eq!(line(&printed, "Terms "), terms.len().to_string());
+    let goodness = file["goodness_angstrom"].as_f64().unwrap();
+    assert!(goodness >= 3.0);
+    let shown = line(&printed, "R-goodness ");
+    assert!(
+        shown.starts_with(&format!("{goodness:.2} Å at atom ")),
+        "{shown}"
+    );
+    let cost = file["relative_cost"].as_f64().unwrap();
+    let shown = line(&printed, "Cost ");
+    assert_eq!(shown, format!("about {cost:.2} of the whole molecule"));
+
+    // One line for each term, with its sign.
+    let table = printed.split("Term").last().unwrap();
+    let signs: Vec<i64> = table
+        .lines()
+        .skip(1)
+        .map(|row| row.split_whitespace().nth(1).unwrap().parse().unwrap())
+        .collect();
+    let expected: Vec<i64> = terms
+        .iter()
+        .map(|t| t["coefficient"].as_i64().unwrap())
+        .collect();
+    assert_eq!(signs, expected);
+}
+
+#[test]
+fn fragments_of_an_xyz_file() {
+    let folder = Folder::new("fragments-xyz");
+    let output = folder.run("fragment water.xyz");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let printed = text(&output.stdout);
+    assert_eq!(line(&printed, "Fragments "), "1, the whole molecule");
+    assert_eq!(text(&output.stderr), "");
+
+    let ethane = "8\n\nC 0 0 0\nC 0 0 1.53\nH 1.03 0 -0.36\nH -0.51 0.89 -0.36\n\
+                  H -0.51 -0.89 -0.36\nH -1.03 0 1.89\nH 0.51 0.89 1.89\nH 0.51 -0.89 1.89\n";
+    std::fs::write(folder.0.join("ethane.xyz"), ethane).unwrap();
+    let output = folder.run("fragment ethane.xyz --goodness 2");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}
+
+#[test]
+fn fragments_that_cost_more_are_reported() {
+    let folder = Folder::new("fragments-cost");
+    std::fs::copy(TOCOPHEROL, folder.0.join("toco.sdf")).unwrap();
+    let output = folder.run("fragment toco.sdf --goodness 7");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let warning = text(&output.stderr);
+    assert!(warning.starts_with("warning: "), "{warning}");
+    assert!(warning.contains("whole molecule"), "{warning}");
+}
+
+#[test]
+fn fragments_that_are_impossible() {
+    let folder = Folder::new("fragments-errors");
+    std::fs::copy(TOCOPHEROL, folder.0.join("toco.sdf")).unwrap();
+    std::fs::write(folder.0.join("old.json"), "keep").unwrap();
+    for (arguments, expected) in [
+        ("toco.sdf --max-atoms 10", "allow at least"),
+        ("toco.sdf --goodness 0", "R-goodness"),
+        ("toco.sdf --goodness nan", "R-goodness"),
+        ("toco.sdf --charge 2", "charges of the atoms"),
+        ("toco.sdf --out old.json", "exists already"),
+        ("none.sdf", "none.sdf"),
+    ] {
+        let output = folder.run(&format!("fragment {arguments}"));
+        assert_eq!(output.status.code(), Some(1), "{arguments}");
+        assert_eq!(text(&output.stdout), "", "{arguments}");
+        let error = text(&output.stderr);
+        assert!(
+            error.starts_with("error: ") && error.contains(expected),
+            "{error}"
+        );
+        assert_eq!(error.lines().count(), 1, "{error}");
+    }
+    let kept = std::fs::read_to_string(folder.0.join("old.json")).unwrap();
+    assert_eq!(kept, "keep");
+}
