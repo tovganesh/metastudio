@@ -131,9 +131,6 @@ pub(crate) fn run_jobs<T: Send>(
                         break;
                     };
                     let result = pool.install(|| work(job));
-                    if result.is_err() {
-                        stop.store(true, Ordering::Relaxed);
-                    }
                     // The receiver lives until all senders are gone.
                     let _ = sender.send((job, result));
                 }

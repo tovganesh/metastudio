@@ -325,3 +325,40 @@ fn fragments_of_another_molecule_are_refused() {
         assert_eq!(model.run(&m, Need::Energy), Err(MtaError::OtherMolecule));
     }
 }
+
+/// Other workers finish what they are at, but start nothing new.
+#[test]
+fn nothing_starts_after_the_end() {
+    let m = alkane(10, true);
+    let mains: Vec<[usize; 3]> = (0..8).map(|k| [k, k + 1, k + 2]).collect();
+    let mains: Vec<&[usize]> = mains.iter().map(|main| &main[..]).collect();
+    let set = by_hand(&m, &mains);
+    assert_eq!(set.terms().len(), 15);
+    // With their caps all fragments have 11 atoms, so the first ones fail.
+    for (fails, breaks) in [(11, false), (0, true)] {
+        let (make, log) = logged(fails, true);
+        let slow: MakeModel = Box::new(move |careful| Box::new(Slow(make(careful))));
+        let model = MtaModel::with_fragments(set.clone(), with_workers(2), slow).watched_by(
+            Box::new(move |_| {
+                if breaks {
+                    ControlFlow::Break("enough".to_string())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            }),
+        );
+        on_threads(2, || model.run(&m, Need::Energy)).unwrap_err();
+        let started = log.lock().unwrap().len();
+        assert!(started < 10, "{started}");
+    }
+}
+
+/// Takes long enough for the other worker to notice.
+struct Slow(Box<dyn EnergyModel>);
+
+impl EnergyModel for Slow {
+    fn evaluate(&self, m: &Molecule, need: Need) -> Result<Evaluation, ModelError> {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        self.0.evaluate(m, need)
+    }
+}

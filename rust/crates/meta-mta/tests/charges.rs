@@ -5,7 +5,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::*;
-use meta_mol::{Molecule, Need, read_xyz};
+use meta_mol::{Molecule, Need, read_sdf};
 use meta_mta::{MtaError, MtaModel, MtaOptions, MtaRecord, TermKind};
 use meta_scf::{QmEngine, Theory};
 
@@ -24,38 +24,43 @@ fn full(m: &Molecule) -> f64 {
     engine.run(m, Need::Energy).unwrap().energy
 }
 
-/// Ammonium ions at 0, 5 and 10 Å and a hydroxide ion at 15 Å, in ångström.
-fn ions() -> Molecule {
-    let mut text = String::from("17\n\n");
-    for x in [0.0, 5.0, 10.0] {
-        text += &format!("N {x} 0 0\n");
+/// Ammonium ions 5 Å apart, then a hydroxide ion. The charges come from a file, because hydroxide is
+/// not recognized from distances.
+fn ions(ammonium: usize) -> Molecule {
+    let (mut atoms, mut bonds) = (String::new(), String::new());
+    let mut charges = format!("M  CHG{:3}", ammonium + 1);
+    let mut atom = |x: f64, y: f64, z: f64, symbol: &str| {
+        atoms += &format!("{x:10.4}{y:10.4}{z:10.4} {symbol:<3} 0  0\n");
+    };
+    for k in 0..ammonium {
+        let x = 5.0 * k as f64;
+        atom(x, 0.0, 0.0, "N");
         for [a, b, c] in [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]] {
             let [a, b, c] = [a, b, c].map(|s| 0.59 * f64::from(s));
-            text += &format!("H {} {b} {c}\n", x + a);
+            atom(x + a, b, c, "H");
         }
+        for h in 2..=5 {
+            bonds += &format!("{:3}{:3}  1\n", 5 * k + 1, 5 * k + h);
+        }
+        charges += &format!("{:4}{:4}", 5 * k + 1, 1);
     }
-    text += "O 15 0 0\nH 15.96 0 0\n";
-    read_xyz(&text, 2, 1).unwrap()
+    let (x, last) = (5.0 * ammonium as f64, 5 * ammonium + 1);
+    atom(x, 0.0, 0.0, "O");
+    atom(x + 0.96, 0.0, 0.0, "H");
+    bonds += &format!("{last:3}{:3}  1\n", last + 1);
+    charges += &format!("{last:4}  -1\n");
+    let counts = format!(
+        "{:3}{:3}  0  0  0  0  0  0  0  0999 V2000",
+        last + 1,
+        4 * ammonium + 1
+    );
+    let text = format!("\n\n\n{counts}\n{atoms}{bonds}{charges}M  END\n");
+    read_sdf(&text, 1).unwrap()
 }
 
 #[test]
 fn three_charged_groups() {
-    // The charges of ions of atoms come from a file, since hydroxide is not known by distances.
-    let mut sdf = String::from("\n\n\n 17 13  0  0  0  0  0  0  0  0999 V2000\n");
-    for atom in ions().atoms() {
-        let [x, y, z] = atom.position.map(|x| x * meta_mol::BOHR_IN_ANGSTROM);
-        sdf += &format!(
-            "{x:10.4}{y:10.4}{z:10.4} {:<3} 0  0\n",
-            atom.element.symbol()
-        );
-    }
-    for k in 0..3 {
-        for h in 1..=4 {
-            sdf += &format!("{:3}{:3}  1\n", 5 * k + 1, 5 * k + 1 + h);
-        }
-    }
-    sdf += " 16 17  1\nM  CHG  4   1   1   6   1  11   1  16  -1\nM  END\n";
-    let m = meta_mol::read_sdf(&sdf, 1).unwrap();
+    let m = ions(3);
     assert_eq!(m.charge(), 2);
 
     // Ions a, b, c, d in fragments ab and bcd: only a with c and a with d never meet.
@@ -83,10 +88,21 @@ fn three_charged_groups() {
     let kinds = |kind| record.terms.iter().filter(|t| t.kind == kind).count();
     assert_eq!((kinds(TermKind::Overlap), kinds(TermKind::Charges)), (1, 5));
 
-    // Alone, each ion is a fragment, and all of it cancels against the corrections.
-    let record = run(&m, &[&[0], &[5], &[10], &[15]], MtaOptions::default()).unwrap();
+    // Alone, each ion counts once and is taken away for each of its three partners.
+    let alone: [&[usize]; 4] = [&[0], &[5], &[10], &[15]];
+    let record = run(&m, &alone, MtaOptions::default()).unwrap();
     assert_eq!(record.charge_corrections, 6);
     assert_eq!(coefficients(&record).get(&atoms(&[0])), Some(&-2));
+    let model = MtaModel::with_fragments(by_hand(&m, &alone), MtaOptions::default(), pairs(12.0));
+    let error = error_of_every_component(&m, &model, 1e-4);
+    assert!(error < 1e-6, "{error:.1e}");
+
+    // Of two ions only the pair is left.
+    let record = run(&ions(1), &[&[0], &[5]], MtaOptions::default()).unwrap();
+    assert_eq!(
+        coefficients(&record),
+        BTreeMap::from([((1..=7).collect(), 1)])
+    );
 }
 
 #[test]
@@ -114,7 +130,7 @@ fn pairs_that_share_a_fragment_get_no_correction() {
         \x20   1.8600   -0.5100    0.8900 H   0  0\n    1.8600   -0.5100   -0.8900 H   0  0\n\
         \x20 1  2  1\n  1  3  1\n  3  4  2\n  3  5  1\n  1  6  1\n  1  7  1\n  2  8  1\n  2  9  1\n\
         \x20 2 10  1\nM  CHG  2   3   1   5  -1\nM  END\n";
-    let nitro = meta_mol::read_sdf(nitro, 1).unwrap();
+    let nitro = read_sdf(nitro, 1).unwrap();
     let record = run(&nitro, &[&[0, 1], &[0, 2]], MtaOptions::default()).unwrap();
     assert_eq!((record.charge_corrections, record.terms.len()), (0, 3));
 }
