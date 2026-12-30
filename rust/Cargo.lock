@@ -926,6 +926,8 @@ version = "0.1.0"
 dependencies = [
  "approx",
  "meta-mol",
+ "meta-scf",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.24",

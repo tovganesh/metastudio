@@ -46,7 +46,7 @@ impl Cap {
     }
 }
 
-fn hydrogen() -> Element {
+pub(crate) fn hydrogen() -> Element {
     Element::from_symbol("H").expect("hydrogen is an element")
 }
 
