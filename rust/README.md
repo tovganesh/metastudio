@@ -133,6 +133,22 @@ MTA was compared with the full calculation at HF/STO-3G, in millihartree:
 | | 5 Å | 0.001 |
 | Zwitterionic (Gly)12, extended | 4 Å | 4.56; 16.84 without the correction for charged groups |
 
+At HF/6-31G(d), for eight molecules of 51 to 152 atoms, again in millihartree:
+
+| | 3 Å | 4 Å | 5 Å | Time at 4 Å, relative to the full calculation |
+|---|---|---|---|---|
+| Folic acid | 2.47 | 0.01 | 0.03 | 0.91 |
+| Cholesterol | 0.004 | 0.003 | 0.002 | 2.21 |
+| α-Tocopherol | 0.001 | −0.004 | −0.003 | 0.77 |
+| β-Carotene | 0.06 | 0.03 | −0.004 | 0.55 |
+| Taxol | 0.78 | 0.33 | 0.07 | 0.94 |
+| α-Cyclodextrin | 5.49 | 0.23 | −0.99 | 1.22 |
+| Ac-(Gly)20-NHMe, extended | 4.34 | 4.89 | 1.12 | 0.39 |
+| Ac-(Gly)20-NHMe, α-helix | 68.46 | 17.26 | 9.47 | 0.82 |
+
+Optimizing α-tocopherol at HF/STO-3G with MTA at 4 Å took as many steps as in full, 32, and gave the
+same bond lengths within 0.0001 Å.
+
 Optimized geometries were compared with those of [geomeTRIC](https://github.com/leeping/geomeTRIC)
 1.1.1 for 36 molecules, ions and clusters at HF/6-31G(d). Energies agree within 2e-6 hartree and
 bond lengths within 0.001 Å. It took 393 evaluations of the energy and gradient, geomeTRIC 491, or
@@ -170,9 +186,14 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
   a point that is not a minimum, as flat urea does. Move the atoms a little if in doubt; checking
   needs second derivatives, which come later.
 - No constraints, transition states or periodic systems.
-- MTA has no error bound: check a new kind of molecule with a higher R-goodness. Compact molecules
-  need more of it than extended ones, and may then take longer than without fragments. MTA gives no
-  dipole or charges. With `--max-atoms`, an optimization ends with an error if a new geometry needs
+- MTA has no error bound. The errors above are experience with a few molecules, so check a new kind of
+  molecule with a higher R-goodness. The interaction of atoms that are in no fragment together is
+  missing, which matters most where many dipoles point the same way, as in a helix. The correction
+  for charged groups is approximate, and leaves several millihartree.
+- Compact molecules need more R-goodness than extended ones, and on one computer may take longer with
+  MTA than without, as cholesterol and α-cyclodextrin do. The estimated cost is usually within 30%,
+  but was too low by a third or more for a long chain with B3LYP. MTA gives no dipole or charges.
+  With `--max-atoms`, an optimization ends with an error if a new geometry needs
   larger fragments.
 - In Python, Ctrl+C takes effect only when the calculation has ended, or the present step of an
   optimization, or the present fragment.
@@ -193,8 +214,10 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
 
 ```
 cargo test --workspace --release                                            # about a minute
-cargo test --workspace --release -- --ignored                               # slow tests, about 3 minutes
+cargo test --workspace --release -- --ignored                               # slow tests, about a quarter of an hour
 cargo test --release -p meta-scf --test acceptance -- --ignored             # the design's requirements
+cargo test --release -p meta-mta --test acceptance -- --ignored             # those of MTA
+python tools/mta-benchmark.py trend                                         # MTA in full, hours
 python -m pytest crates/meta-py/tests                                       # after installing the package
 ```
 

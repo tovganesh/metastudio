@@ -119,6 +119,18 @@ Changed while building Task 10:
 |---|---|---|
 | In full only where that takes under an hour | α-Cyclodextrin in full although it took longer; only taxol with MTA | It was almost converged when the hour was noticed |
 
+Changed while building Task 11:
+
+| Plan | Built | Why |
+|---|---|---|
+| Each timing at least twice | Those of the speed requirement, and B3LYP for α-tocopherol and the extended chain; the others once | Three more hours for figures that decide nothing; repeated ones differ by at most 11% |
+| New exponent and weights if an estimate is off by more than 30% | Fitted again, since B3LYP on the extended chain took 0.50 instead of 0.31, but not adopted | The fit gives hydrogen no weight, is hardly better, and would choose the same fragments in all 24 cases |
+| Acceptance tests on the benchmark molecules | The trend on folic acid and chains of 10 glycines; the same minimum from a start near it | Ten minutes in all; `BENCHMARKS.md` has the full comparison |
+
+**Open, for the author:** the design asks MTA to be faster than the full calculation from 1,000
+functions. At 4 Å the extended chain (0.39 of the time), the helix (0.82) and taxol (0.94) are;
+α-cyclodextrin (1.22) is not.
+
 ## Conventions every task relies on (my call)
 
 - **Atoms count from 0** in the library and from 1 in files, messages and on the command line.
@@ -458,13 +470,14 @@ ms.fragment(mol, goodness=4.0, max_atoms=None)    # dictionary, as the file of `
 
 Timings are taken on mains power, with nothing else running, each at least twice and in alternating order. The first prototype timings were spoiled by running on battery.
 
-- [ ] **Step 1: Trend** (design 6.10, item 3). HF/6-31G(d) for all eight molecules at 3, 4 and 5 Å; B3LYP/6-31G(d) for α-tocopherol and both polyglycines at 4 Å. Table: R-goodness reached, fragments, terms, energy and gradient error, estimated and measured time. Expected: errors fall from 3 to 5 Å for each molecule, extended ones reach about a millihartree at 4 to 5 Å, and the helix needs more. If a molecule does not follow, find out why and write it down; do not tune.
-- [ ] **Step 2: Same minimum** (item 4). α-Tocopherol at HF/STO-3G from the PubChem-style start in `benchmarks/molecules`, in full and with MTA at 4 Å. Expected: every bond length within 0.001 Å. Record the steps and changes of fragments of both. If soft torsions lead them to different conformers, start both from a geometry nudged off the full minimum, and say so.
-- [ ] **Step 3: Speed** (item 5). Molecules of at least 1,000 functions: both polyglycines (1,409 functions), α-cyclodextrin (1,110) and taxol (1,032) at HF/6-31G(d) and 4 Å, MTA against the full calculation. Expected: the extended chain is clearly faster; the others may not be, going by the estimates above. The design asks for MTA to be faster at this size. If compact ones are not, report that with the figures as a limit of a single machine, and put it to the author rather than changing the requirement.
-- [ ] **Step 4:** Compare the estimated with the measured cost. If it is off by more than 30% for a molecule, fit the exponent and weights again on all molecules together.
-- [ ] **Step 5:** `tests/acceptance.rs` has items 1 to 4 for the molecules that finish within 10 minutes in all.
-- [ ] **Step 6:** Update the documentation, with the limits: errors are estimates by experience, not bounds; charged groups; compact molecules; no dipole or charges.
-- [ ] **Step 7:** Run everything. Commit: `compare fragments with full calculations`. Open **PR 3**.
+- [x] **Step 1: Trend** (design 6.10, item 3). HF/6-31G(d) for all eight molecules at 3, 4 and 5 Å; B3LYP/6-31G(d) for α-tocopherol and both polyglycines at 4 Å. Table: R-goodness reached, fragments, terms, energy and gradient error, estimated and measured time. Expected: errors fall from 3 to 5 Å for each molecule, extended ones reach about a millihartree at 4 to 5 Å, and the helix needs more. If a molecule does not follow, find out why and write it down; do not tune.
+- [x] **Step 2: Same minimum** (item 4). α-Tocopherol at HF/STO-3G from the PubChem-style start in `benchmarks/molecules`, in full and with MTA at 4 Å. Expected: every bond length within 0.001 Å. Record the steps and changes of fragments of both. If soft torsions lead them to different conformers, start both from a geometry nudged off the full minimum, and say so.
+- [x] **Step 3: Speed** (item 5). Molecules of at least 1,000 functions: both polyglycines (1,409 functions), α-cyclodextrin (1,110) and taxol (1,032) at HF/6-31G(d) and 4 Å, MTA against the full calculation. Expected: the extended chain is clearly faster; the others may not be, going by the estimates above. The design asks for MTA to be faster at this size. If compact ones are not, report that with the figures as a limit of a single machine, and put it to the author rather than changing the requirement.
+- [x] **Step 4:** Compare the estimated with the measured cost. If it is off by more than 30% for a molecule, fit the exponent and weights again on all molecules together.
+- [x] **Step 5:** `tests/acceptance.rs` has items 1 to 4 for the molecules that finish within 10 minutes in all.
+- [x] **Step 6:** Update the documentation, with the limits: errors are estimates by experience, not bounds; charged groups; compact molecules; no dipole or charges.
+- [x] **Step 7:** Run everything. Commit: `compare fragments with full calculations`.
+- [ ] **Step 8:** Open **PR 3**.
 
 ### Task 12: Second derivatives
 
