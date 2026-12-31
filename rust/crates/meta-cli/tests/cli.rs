@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use meta_mta::MtaRecord;
+use meta_mta::{MtaRecord, VibrationRecord};
 use meta_scf::RunRecord;
 
 const WATER: &str = "3
@@ -595,4 +595,82 @@ fn optimization_with_fragments() {
         "{command} --out c.xyz --history c.jsonl --density-fitting"
     ));
     assert!(text(&refused.stderr).contains("density fitting"));
+}
+
+/// The numbers in the table of vibrations.
+fn wavenumbers(printed: &str) -> Vec<f64> {
+    let lines = printed.lines().skip_while(|l| !l.starts_with("Mode "));
+    let numbers = lines.skip(1).take_while(|l| !l.is_empty());
+    numbers
+        .map(|l| l.split_whitespace().nth(1).unwrap().parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn vibrations() {
+    let folder = Folder::new("frequencies");
+    let method = "--method hf --basis 6-31G*";
+    let output = folder.run(&format!("optimize water.xyz {method}"));
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let output = folder.run(&format!("frequencies water-opt.xyz {method} --json r.json"));
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+    let printed = text(&output.stdout);
+    line(&printed, "18/18 ");
+    let found = wavenumbers(&printed);
+    assert_eq!(found.len(), 3, "{printed}");
+    // PySCF at its own minimum.
+    for (a, b) in found.iter().zip([1826.55, 4070.46, 4188.70]) {
+        assert!((a - b).abs() < 5.0, "{a} {b}");
+    }
+    let json = std::fs::read_to_string(folder.0.join("r.json")).unwrap();
+    let record: VibrationRecord<RunRecord> = serde_json::from_str(&json).unwrap();
+    assert!((record.calculation.energy - energy_of(&printed)).abs() < 1e-8);
+    assert_eq!((record.modes.len(), record.modes[0].len()), (3, 3));
+    let zero_point = format!("{:.8} hartree", record.zero_point_energy);
+    assert!(line(&printed, "Zero point ").starts_with(&zero_point));
+
+    // The first geometry is not a minimum.
+    let output = folder.run("frequencies water.xyz --method hf --basis sto-3g");
+    assert_eq!(output.status.code(), Some(0));
+    let error = text(&output.stderr);
+    assert_eq!(error.matches("not optimized").count(), 1, "{error}");
+}
+
+#[test]
+fn vibrations_from_fragments() {
+    let folder = Folder::new("mta-frequencies");
+    let mut pair = String::from("6\n\n");
+    for z in ["0", "6"] {
+        for atom in WATER.lines().skip(2) {
+            let fields: Vec<&str> = atom.split_whitespace().collect();
+            pair += &format!("{} {} {} {z}\n", fields[0], fields[1], fields[2]);
+        }
+    }
+    std::fs::write(folder.0.join("pair.xyz"), pair).unwrap();
+    let method = "--method hf --basis sto-3g";
+    let one = folder.run(&format!("frequencies water.xyz {method}"));
+    let one = wavenumbers(&text(&one.stdout));
+    let two = folder.run(&format!(
+        "frequencies pair.xyz {method} --mta 2 --max-atoms 3 --workers 2 --json r.json"
+    ));
+    assert_eq!(two.status.code(), Some(0), "{}", text(&two.stderr));
+    let printed = text(&two.stdout);
+    assert_eq!(line(&printed, "Fragments "), "2, of 3 to 3 atoms");
+    line(&printed, "36/36 ");
+    let two = wavenumbers(&printed);
+    assert_eq!(two.len(), 12);
+    // Each water molecule vibrates on its own.
+    for (k, w) in two[6..].iter().enumerate() {
+        assert!((w - one[k / 2]).abs() < 1.0, "{two:?} {one:?}");
+    }
+    let json = std::fs::read_to_string(folder.0.join("r.json")).unwrap();
+    let record: VibrationRecord<MtaRecord> = serde_json::from_str(&json).unwrap();
+    assert_eq!(record.calculation.fragments.len(), 2);
+
+    for more in ["--density-fitting", "--mta --density-fitting"] {
+        let output = folder.run(&format!("frequencies water.xyz {method} {more}"));
+        assert_eq!(output.status.code(), Some(1));
+        assert!(text(&output.stderr).contains("density fitting"));
+    }
 }

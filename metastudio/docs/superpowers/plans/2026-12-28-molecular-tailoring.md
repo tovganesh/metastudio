@@ -143,6 +143,16 @@ For Task 13: with the default SCF settings, errors of the gradients showed as 5e
 butane at HF/STO-3G, against 1e-5 or less with the tighter ones of the tests. Frequencies should use
 the tighter ones.
 
+Changed while building Task 13:
+
+| Plan | Built | Why |
+|---|---|---|
+| `frequencies` returns `Vibrations` | It can also fail, with `SecondDerivatives` | A matrix of the wrong size or with values that are not numbers is an error, not a panic |
+| Nothing about SCF settings | Energies to 1e-9 hartree and gradients to 1e-7, in `QmEngine::for_second_derivatives` | Differences of gradients magnify their errors a hundred times |
+| Flat urea at no given basis set | HF/STO-3G, at a flat geometry without forces: two imaginary frequencies, as in PySCF | It is faster |
+
+Hexane in two fragments: 0.08 cm⁻¹ from the full calculation on average, 0.60 at most.
+
 ## Conventions every task relies on (my call)
 
 - **Atoms count from 0** in the library and from 1 in files, messages and on the command line.
@@ -525,13 +535,14 @@ impl MtaModel { pub fn hessian(&self, m: &Molecule, watch: …) -> Result<Mat<f6
 - If the largest gradient component is above 1e-3 hartree/bohr, a warning says that the geometry is not optimized. An imaginary frequency gives a warning that this is not a minimum, which closes a gap of the optimizer.
 - No intensities.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - Water, CO2 (linear, two equal bends) and formaldehyde at HF/6-31G(d) against PySCF, within 2 cm⁻¹; flat urea has an imaginary frequency.
   - `mta_frequencies` (`#[ignore]`): hexane at HF/STO-3G in two fragments of R-goodness of at least 3 Å against the full calculation; report the mean and largest difference, and require a mean below 5 cm⁻¹.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Run everything. Expected: pass.
-- [ ] **Step 5:** Commit: `add vibrational frequencies`. Open **PR 4**.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Run everything. Expected: pass.
+- [x] **Step 5:** Commit: `add vibrational frequencies`.
+- [ ] **Step 6:** Open **PR 4**.
 
 ---
 

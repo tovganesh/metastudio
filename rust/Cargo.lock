@@ -959,6 +959,7 @@ dependencies = [
  "meta-opt",
  "meta-scf",
  "pyo3",
+ "serde",
  "serde_json",
 ]
 

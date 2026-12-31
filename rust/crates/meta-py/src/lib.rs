@@ -10,6 +10,7 @@ use meta_mol::{
 };
 use meta_mta::{
     FragmentLimits, FragmentSet, Fragmenter, MakeModel, MtaModel, MtaOptions, SphereFragmenter,
+    VibrationRecord, hessian, vibration_record,
 };
 use meta_opt::{Header, History, OptOptions, Optimized, Progress, optimize, optimize_with_history};
 use meta_scf::{GridSpec, QmEngine, ScfOptions, Theory};
@@ -192,6 +193,25 @@ impl Qm {
             molecule: result.molecule,
             steps: result.steps,
         })
+    }
+
+    /// Finds the vibrations of an optimized molecule, by differences of 6 gradients for each atom.
+    ///
+    /// The record has a warning if the geometry is not at a minimum.
+    fn frequencies(&self, py: Python, molecule: &Molecule) -> PyResult<Vibrations> {
+        let engine = self.0.clone().for_second_derivatives().reusing_density();
+        let interrupt = Interrupt::default();
+        let m = &molecule.0;
+        let result = py.detach(|| {
+            let record = engine.record_at(m).map_err(failure)?;
+            let found = hessian(m, &engine, &mut |_, _| interrupt.check()).map_err(failure)?;
+            let gradient = record.gradient.clone().unwrap_or_default();
+            vibration_record(m, record, &gradient, found).map_err(failure)
+        });
+        let record = interrupt.or(result)?;
+        let calculation = &record.calculation;
+        let title = format!("{}/{}", calculation.method, calculation.basis);
+        Vibrations::new(title, calculation.energy, &record)
     }
 }
 
@@ -394,6 +414,27 @@ impl Mta {
             steps: result.steps,
         })
     }
+
+    /// Finds the vibrations of an optimized molecule, as QM.frequencies does.
+    fn frequencies(&self, py: Python, molecule: &Molecule) -> PyResult<Vibrations> {
+        let interrupt = Interrupt::default();
+        let tight = Self {
+            engine: self.engine.clone().for_second_derivatives(),
+            limits: self.limits.clone(),
+            fragments: self.fragments.clone(),
+            options: self.options.clone(),
+        };
+        let (m, model) = tight.model(molecule, Need::Gradient, &interrupt)?;
+        let result = py.detach(|| {
+            let record = model.record_at(&m).map_err(failure)?;
+            let watch = &mut |_, _| interrupt.check();
+            let found = model.hessian(&m, watch).map_err(failure)?;
+            let gradient = record.gradient.clone().unwrap_or_default();
+            vibration_record(&m, record, &gradient, found).map_err(failure)
+        });
+        let record = interrupt.or(result)?;
+        Vibrations::new(self.title(), record.calculation.energy, &record)
+    }
 }
 
 impl Mta {
@@ -568,6 +609,80 @@ impl Optimization {
     }
 }
 
+/// Harmonic vibrations, with the masses of the most common isotopes.
+#[pyclass(frozen, module = "metastudio")]
+struct Vibrations {
+    title: String,
+    energy: f64,
+    atoms: usize,
+    wavenumbers: Vec<f64>,
+    modes: Vec<Vec<[f64; 3]>>,
+    zero_point_energy: f64,
+    /// As JSON.
+    record: String,
+}
+
+impl Vibrations {
+    fn new<R: serde::Serialize>(
+        title: String,
+        energy: f64,
+        record: &VibrationRecord<R>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            title,
+            energy,
+            atoms: record.masses_dalton.len(),
+            wavenumbers: record.wavenumbers.clone(),
+            modes: record.modes.clone(),
+            zero_point_energy: record.zero_point_energy,
+            record: serde_json::to_string(record).map_err(failure)?,
+        })
+    }
+}
+
+#[pymethods]
+impl Vibrations {
+    /// NumPy array in cm⁻¹, lowest first. Imaginary ones are negative.
+    #[getter]
+    fn wavenumbers<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        py.import("numpy")?
+            .call_method1("array", (self.wavenumbers.clone(),))
+    }
+
+    /// NumPy array of how each vibration moves each atom along x, y and z.
+    #[getter]
+    fn modes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        array(py, &self.modes.concat())?.call_method1("reshape", (self.modes.len(), self.atoms, 3))
+    }
+
+    /// Half a quantum of every real vibration, in hartree.
+    #[getter]
+    fn zero_point_energy(&self) -> f64 {
+        self.zero_point_energy
+    }
+
+    /// Of the geometry, without the zero-point energy, in hartree.
+    #[getter]
+    fn energy(&self) -> f64 {
+        self.energy
+    }
+
+    /// Dictionary of all settings and results, in atomic units apart from the wavenumbers.
+    #[getter]
+    fn record<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        from_json(py, &self.record)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<Vibrations with {}: {} wavenumbers, zero-point energy {:.8} hartree>",
+            self.title,
+            self.wavenumbers.len(),
+            self.zero_point_energy
+        )
+    }
+}
+
 /// Hartree-Fock and density functional calculations.
 #[pymodule]
 fn metastudio(m: &Bound<PyModule>) -> PyResult<()> {
@@ -578,5 +693,6 @@ fn metastudio(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<Mta>()?;
     m.add_function(wrap_pyfunction!(fragment, m)?)?;
     m.add_class::<Calculation>()?;
-    m.add_class::<Optimization>()
+    m.add_class::<Optimization>()?;
+    m.add_class::<Vibrations>()
 }
