@@ -9,7 +9,7 @@ Run from the git root, with Docker:
 ```
 docker build -t metastudio-reference - < rust/tools/reference/Dockerfile
 docker run --rm -v "$PWD:/repo" metastudio-reference hf grids functionals lebedev
-docker run --rm -v "$PWD:/repo" metastudio-reference dft ri
+docker run --rm -v "$PWD:/repo" metastudio-reference dft ri hessian
 docker run --rm -e OMP_NUM_THREADS=1 -v "$PWD:/repo" metastudio-reference opt
 docker run --rm --cpus 8 -e OMP_NUM_THREADS=8 -e MACHINE="your processor" -v "$PWD:/repo" metastudio-reference timing
 ```
@@ -22,6 +22,7 @@ Windows path.
 | `hf` | `hf.json` | 30 small molecules, 5 more calculations on water, and K, Fe²⁺ and HBr |
 | `dft` | `dft.json` | 10 of the molecules with 5 functionals, unpruned (99,590) grid |
 | `ri` | `ri.json` | 4 calculations with density-fitted Coulomb, and their energies without |
+| `hessian` | `hessian.json` | Second derivatives of the water energy at HF/6-31G(d) |
 | `opt` | `opt.json` | 36 geometry optimizations with geomeTRIC at HF/6-31G(d) |
 | `grids` | `grid_water.json`, `grid_oh.json` | Unpruned (75,302) grids and energies on them |
 | `functionals` | `functionals.json` | Functional values at 60 densities |

@@ -178,7 +178,8 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
 ## Known limits
 
 - No effective core potentials, so nothing heavier than krypton.
-- No dispersion correction, MP2 or second derivatives yet.
+- No dispersion correction, MP2 or vibrational frequencies yet. Second derivatives are only in the
+  Rust library, as `meta_mta::hessian` and `MtaModel::hessian`.
 - No gradients with density fitting, or for g functions.
 - An SCF finds a solution near its starting guess. For difficult open shells that need not be the
   lowest one.
@@ -208,7 +209,7 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
 | `meta-ints` | Integrals and their derivatives; `codegen` writes the kernels during the build |
 | `meta-scf` | SCF, functionals, gradients, properties, the engine |
 | `meta-opt` | Geometry optimization with any energy model |
-| `meta-mta` | The molecular tailoring approach: fragments, their signs and caps, energies and gradients |
+| `meta-mta` | The molecular tailoring approach: fragments, their signs and caps, energies, gradients and second derivatives |
 | `meta-cli` | The `metastudio` command |
 | `meta-py` | The `metastudio` Python package |
 

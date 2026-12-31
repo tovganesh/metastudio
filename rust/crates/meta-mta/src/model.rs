@@ -8,11 +8,12 @@ use std::time::Instant;
 use meta_mol::{BOHR_IN_ANGSTROM, EnergyModel, Evaluation, ModelError, Molecule, Need};
 
 use crate::fragmenter::size;
+use crate::hessian::{Columns, both_ways, moved};
 use crate::parts::{Part, check_atoms, parts};
 use crate::run::{Sum, run_jobs};
 use crate::{
-    AtomRecord, AtomSet, FragmentLimits, FragmentSet, Fragmenter, MtaError, MtaRecord, TermDone,
-    TermRecord, Units, relative_cost,
+    AtomRecord, AtomSet, FragmentLimits, FragmentSet, Fragmenter, MtaError, MtaRecord,
+    SecondDerivatives, TermDone, TermRecord, Units, relative_cost,
 };
 
 /// Below this R-goodness, in ångström, errors of many millihartree are common.
@@ -290,6 +291,93 @@ impl MtaModel {
         Ok((record, id))
     }
 
+    /// The exact second derivatives of the MTA energy, apart from the finite steps of 0.005 bohr.
+    /// Each term is differentiated on its own, and needs 6 gradients for each of its atoms and for
+    /// each atom that a cap of it replaces. As in [`hessian`](crate::hessian()), the gradients
+    /// should be accurate. The watcher of [`watched_by`](Self::watched_by) is not called.
+    ///
+    /// `watch` is told the number of gradients done and of all, and can end the run by returning
+    /// the reason. It must not call the model.
+    pub fn hessian(
+        &self,
+        m: &Molecule,
+        watch: &mut dyn FnMut(usize, usize) -> ControlFlow<String>,
+    ) -> Result<SecondDerivatives, MtaError> {
+        let m = &m.clone().with_connectivity()?;
+        let memory = &mut *self.lock();
+        let chosen = self.choose(m, memory.chosen.as_ref())?;
+        let (parts, _) = parts(m, &Units::new(m), &chosen.set, &self.options.radical_atoms)?;
+
+        let mut jobs = Vec::new();
+        for k in largest_first(&parts) {
+            // The atoms that caps replace move the caps.
+            let replaced = parts[k].caps.iter().map(|cap| cap.removed);
+            let atoms: AtomSet = parts[k].atoms.iter().chain(replaced).collect();
+            jobs.extend(
+                atoms
+                    .iter()
+                    .flat_map(|atom| [0, 1, 2].map(|axis| (k, atom, axis))),
+            );
+        }
+        // Several workers can be at the same term, each with a model of its own.
+        let models: Vec<Mutex<Vec<Box<dyn EnergyModel>>>> = parts
+            .iter()
+            .map(|part| Mutex::new(memory.models.remove(&part.atoms).into_iter().collect()))
+            .collect();
+        let idle = |k: usize| models[k].lock().unwrap_or_else(PoisonError::into_inner);
+        let work = |job: usize| {
+            let (k, atom, axis) = jobs[job];
+            let known = idle(k).pop();
+            let mut model = known.unwrap_or_else(|| (self.make)(false));
+            let mut column = vec![[0.0; 3]; m.atoms().len()];
+            let mut warnings = Vec::new();
+            for (by, weight) in both_ways() {
+                let m = moved(m, atom, axis, by)?;
+                let molecule = parts[k].at(&m)?;
+                let (found, _) = self
+                    .attempt(&mut model, &molecule, Need::Gradient)
+                    .map_err(|reason| MtaError::Term {
+                        number: k + 1,
+                        atoms: parts[k].atoms.iter().collect(),
+                        reason: format!("with atom {} moved, {reason}", atom + 1),
+                    })?;
+                let rows = found.gradient.iter().flatten();
+                self.add_gradient(&m, &parts[k], weight, rows, &mut column);
+                warnings.extend(found.warnings);
+            }
+            idle(k).push(model);
+            Ok((column, warnings))
+        };
+        let order: Vec<usize> = (0..jobs.len()).collect();
+        let mut done = 0;
+        let results = run_jobs(&order, self.options.workers, &work, &mut |_, _| {
+            done += 2;
+            watch(done, 2 * jobs.len())
+        });
+        memory.models.clear();
+        for (part, models) in parts.iter().zip(models) {
+            let models = models.into_inner().unwrap_or_else(PoisonError::into_inner);
+            let one = models.into_iter().next();
+            memory
+                .models
+                .extend(one.map(|model| (part.atoms.clone(), model)));
+        }
+        let mut results = results?;
+
+        // Always in the same order, so that the last digits do not depend on the workers.
+        results.sort_by_key(|&(job, _)| job);
+        let mut columns = Columns::new(m.atoms().len());
+        for (job, (column, warnings)) in results {
+            let (_, atom, axis) = jobs[job];
+            for (row, slope) in column.as_flattened().iter().enumerate() {
+                columns.sum[(row, 3 * atom + axis)] += slope;
+            }
+            columns.warn(warnings);
+        }
+        memory.chosen = Some(chosen);
+        Ok(columns.finish())
+    }
+
     /// The results, in the order of the parts.
     fn terms(
         &self,
@@ -306,10 +394,6 @@ impl MtaModel {
             let mut model = models[k].lock().unwrap_or_else(PoisonError::into_inner);
             self.term(k, &parts[k], &mut model, need)
         };
-        // The largest first, so that the last ones to finish are short.
-        let mut order: Vec<usize> = (0..parts.len()).collect();
-        let sizes: Vec<f64> = parts.iter().map(|part| size(&part.molecule)).collect();
-        order.sort_by(|&i, &j| sizes[j].total_cmp(&sizes[i]));
         let mut done = 0;
         let seen = &mut |k: usize, term: &TermRecord| {
             done += 1;
@@ -322,7 +406,7 @@ impl MtaModel {
             let watch = self.watch.as_ref();
             watch.map_or(ControlFlow::Continue(()), |watch| watch(&news))
         };
-        let results = run_jobs(&order, self.options.workers, &work, seen);
+        let results = run_jobs(&largest_first(parts), self.options.workers, &work, seen);
 
         kept.clear();
         for (part, model) in parts.iter().zip(models) {
@@ -334,8 +418,23 @@ impl MtaModel {
         Ok(results.into_iter().map(|(_, term)| term).collect())
     }
 
-    /// Computes one term. If that fails, a careful model tries again and takes the place of the
-    /// first.
+    /// Computes a term. If that fails, a careful model tries again and takes the place of the
+    /// first. Also returns whether that was so.
+    fn attempt(
+        &self,
+        model: &mut Box<dyn EnergyModel>,
+        m: &Molecule,
+        need: Need,
+    ) -> Result<(Evaluation, bool), String> {
+        match evaluate(model.as_ref(), m, need) {
+            Ok(evaluation) => Ok((evaluation, false)),
+            Err(_) => {
+                *model = (self.make)(true);
+                evaluate(model.as_ref(), m, need).map(|evaluation| (evaluation, true))
+            }
+        }
+    }
+
     fn term(
         &self,
         k: usize,
@@ -344,13 +443,8 @@ impl MtaModel {
         need: Need,
     ) -> Result<TermRecord, MtaError> {
         let start = Instant::now();
-        let mut repeated = false;
-        let evaluation = evaluate(model.as_ref(), &part.molecule, need).or_else(|_| {
-            repeated = true;
-            *model = (self.make)(true);
-            evaluate(model.as_ref(), &part.molecule, need)
-        });
-        let evaluation = evaluation.map_err(|reason| MtaError::Term {
+        let result = self.attempt(model, &part.molecule, need);
+        let (evaluation, repeated) = result.map_err(|reason| MtaError::Term {
             number: k + 1,
             atoms: part.atoms.iter().collect(),
             reason,
@@ -374,21 +468,32 @@ impl MtaModel {
     fn gradient(&self, m: &Molecule, parts: &[Part], terms: &[TermRecord]) -> Vec<[f64; 3]> {
         let mut total = vec![[0.0; 3]; m.atoms().len()];
         for (part, term) in parts.iter().zip(terms) {
-            let weight = f64::from(part.coefficient);
-            let rows = term.gradient.iter().flatten();
-            let mut rows = rows.map(|row| row.map(|g| weight * g));
-            for (atom, row) in part.atoms.iter().zip(&mut rows) {
-                for k in 0..3 {
-                    total[atom][k] += row[k];
-                }
-            }
-            if !self.options.published_gradient {
-                for (cap, row) in part.caps.iter().zip(rows) {
-                    cap.pass_back(m, row, &mut total);
-                }
-            }
+            self.add_gradient(m, part, 1.0, term.gradient.iter().flatten(), &mut total);
         }
         total
+    }
+
+    /// Adds the gradient of a term with its sign and this weight.
+    fn add_gradient<'a>(
+        &self,
+        m: &Molecule,
+        part: &Part,
+        weight: f64,
+        rows: impl Iterator<Item = &'a [f64; 3]>,
+        total: &mut [[f64; 3]],
+    ) {
+        let weight = weight * f64::from(part.coefficient);
+        let mut rows = rows.map(|row| row.map(|g| weight * g));
+        for (atom, row) in part.atoms.iter().zip(&mut rows) {
+            for k in 0..3 {
+                total[atom][k] += row[k];
+            }
+        }
+        if !self.options.published_gradient {
+            for (cap, row) in part.caps.iter().zip(rows) {
+                cap.pass_back(m, row, total);
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Memory> {
@@ -421,8 +526,20 @@ fn same_kind(a: &Molecule, b: &Molecule) -> bool {
         && elements(a) == elements(b)
 }
 
+/// The parts by size, so that the last ones to finish are short.
+fn largest_first(parts: &[Part]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    let sizes: Vec<f64> = parts.iter().map(|part| size(&part.molecule)).collect();
+    order.sort_by(|&i, &j| sizes[j].total_cmp(&sizes[i]));
+    order
+}
+
 /// Results that cannot be used are failures.
-fn evaluate(model: &dyn EnergyModel, m: &Molecule, need: Need) -> Result<Evaluation, String> {
+pub(crate) fn evaluate(
+    model: &dyn EnergyModel,
+    m: &Molecule,
+    need: Need,
+) -> Result<Evaluation, String> {
     let evaluation = model.evaluate(m, need).map_err(|e| e.message)?;
     let usable = evaluation.energy.is_finite()
         && match (&evaluation.gradient, need) {

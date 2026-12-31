@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+faer.workspace = true
 meta-mol.workspace = true
 rayon.workspace = true
 serde.workspace = true

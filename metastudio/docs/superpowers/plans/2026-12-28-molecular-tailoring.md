@@ -131,6 +131,18 @@ Changed while building Task 11:
 functions. At 4 Å the extended chain (0.39 of the time), the helix (0.82) and taxol (0.94) are;
 α-cyclodextrin (1.22) is not.
 
+Changed while building Task 12:
+
+| Plan | Built | Why |
+|---|---|---|
+| `hessian` returns a matrix | `SecondDerivatives`: the matrix, the largest asymmetry and the warnings | A bare matrix has no place for the warning |
+| Nothing about a model that changes between the displaced geometries | An error, `SurfaceChanged`, from the general function | Differences between two sets of fragments mean nothing; `MtaModel::hessian` keeps its fragments |
+| Butane in two fragments, within 1e-5 | That with Hartree-Fock is a slow test; every day butane, a peptide and a zwitterion with a pair potential, within 1e-9 | Hartree-Fock takes 10 to 40 s |
+
+For Task 13: with the default SCF settings, errors of the gradients showed as 5e-5 hartree/bohr² for
+butane at HF/STO-3G, against 1e-5 or less with the tighter ones of the tests. Frequencies should use
+the tighter ones.
+
 ## Conventions every task relies on (my call)
 
 - **Atoms count from 0** in the library and from 1 in files, messages and on the command line.
@@ -477,7 +489,7 @@ Timings are taken on mains power, with nothing else running, each at least twice
 - [x] **Step 5:** `tests/acceptance.rs` has items 1 to 4 for the molecules that finish within 10 minutes in all.
 - [x] **Step 6:** Update the documentation, with the limits: errors are estimates by experience, not bounds; charged groups; compact molecules; no dipole or charges.
 - [x] **Step 7:** Run everything. Commit: `compare fragments with full calculations`.
-- [ ] **Step 8:** Open **PR 3**.
+- [x] **Step 8:** Open **PR 3**.
 
 ### Task 12: Second derivatives
 
@@ -495,13 +507,13 @@ impl MtaModel { pub fn hessian(&self, m: &Molecule, watch: …) -> Result<Mat<f6
 - **With MTA** [1, eq. 6; 2, eq. 3], each term's gradient is differentiated on its own, with the caps' share passed back. The atoms moved are those of the term and the removed ones at its cuts, because these move the caps. That gives the exact second derivative of the MTA energy, and each term needs only 6 gradients per atom of its own.
 - The result is made symmetric. The largest asymmetry found is returned as a warning if above 1e-4 hartree/bohr².
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   - `harmonic_springs_are_exact`; `water_matches_pyscf`: HF/6-31G(d), analytic second derivatives, within 1e-4 hartree/bohr²; reference in `rust/fixtures/hessian.json` from a new command `hessian` of `make_fixtures.py`.
   - `fragments_give_the_derivative_of_the_total_gradient`: butane in two fragments against differences of the whole MTA gradient, within 1e-5.
 
-- [ ] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
-- [ ] **Step 5:** Commit: `add second derivatives`.
+- [x] **Step 2:** Expected: FAIL. **Step 3:** Implement. **Step 4:** Expected: pass.
+- [x] **Step 5:** Commit: `add second derivatives`.
 
 ### Task 13: Frequencies, and PR 4
 

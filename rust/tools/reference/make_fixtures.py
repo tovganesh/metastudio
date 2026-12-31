@@ -1,6 +1,6 @@
 """Compute the reference values in rust/fixtures with PySCF. See README.md.
 
-Usage: python make_fixtures.py {hf,dft,ri,opt,grids,functionals,lebedev,timing,speed}...
+Usage: python make_fixtures.py {hf,dft,ri,hessian,opt,grids,functionals,lebedev,timing,speed}...
 """
 
 import json
@@ -18,7 +18,7 @@ import basis_set_exchange as bse
 import numpy as np
 import pyscf
 from basis_set_exchange.writers import write_formatted_basis_str
-from pyscf import dft, gto, lib, scf
+from pyscf import dft, gto, hessian, lib, scf  # noqa: F401, hessian adds Hessian() to scf
 from pyscf.dft import gen_grid, libxc
 from pyscf.gto.basis import parse_nwchem
 from scipy.linalg import expm
@@ -391,6 +391,37 @@ def make_ri():
 
 # ---------------------------------------------------------------- geometry optimizations
 
+def make_hessian():
+    """Analytic second derivatives, checked with differences of gradients."""
+    atoms = [(s, tuple(round(float(x), 12) for x in p)) for s, p in WATER]
+    case = ("water", atoms, 0, 1, "6-31G*", True)
+
+    def solved(atoms):
+        method = scf.RHF(molecule((case[0], atoms, *case[2:])))
+        method.conv_tol, method.conv_tol_grad = 1e-13, 1e-9
+        method.kernel()
+        assert method.converged
+        return method
+
+    method = solved(atoms)
+    n = 3 * len(atoms)
+    matrix = method.Hessian().kernel().transpose(0, 2, 1, 3).reshape(n, n)
+    step = 1e-3
+    for k in range(n):
+        slopes = []
+        for by in (step, -step):
+            moved = [(s, [*p]) for s, p in atoms]
+            moved[k // 3][1][k % 3] += by
+            slopes.append(solved(moved).nuc_grad_method().kernel().ravel())
+        assert abs((slopes[0] - slopes[1]) / (2 * step) - matrix[k]).max() < 1e-5
+    row = describe(case, method.mol) | {
+        "energy": round(float(method.e_tot), 11),
+        "hessian": rounded(matrix),
+    }
+    note = "analytic, RHF; rows and columns are x, y, z of each atom in turn"
+    write("hessian.json", {"about": {"units": UNITS + "^2", "hessian": note}, "cases": [row]})
+
+
 # The limits of meta-opt: largest and RMS gradient, largest and RMS step, in atomic units.
 OPT_LIMITS = (4.5e-4, 3e-4, 1.8e-3, 1.2e-3)
 # Every coordinate of a start is moved by up to this, in ångström, so that symmetry cannot hold a
@@ -705,6 +736,7 @@ COMMANDS = {
     "hf": make_hf,
     "dft": make_dft,
     "ri": make_ri,
+    "hessian": make_hessian,
     "opt": make_opt,
     "grids": make_grids,
     "functionals": make_functionals,
