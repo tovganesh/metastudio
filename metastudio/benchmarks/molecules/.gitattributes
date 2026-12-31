@@ -1,3 +1,4 @@
-# Keep downloaded files byte for byte, so the checksums in README.md hold.
+# Keep downloaded files and coordinates byte for byte, so the checksums in README.md hold.
 *.sdf -text
 *.pdb -text
+*.xyz -text

@@ -32,6 +32,10 @@ Windows path.
 `speed.sh` times this program and PySCF in turns in the same container. See
 [BENCHMARKS.md](../../BENCHMARKS.md).
 
+`polyglycine.py` makes the two polyglycine chains in
+[metastudio/benchmarks/molecules](../../../metastudio/benchmarks/molecules/README.md). It needs only
+Python.
+
 - PySCF reads its basis sets from `crates/meta-basis/data`, so both programs use the same numbers.
   `fetch_basis.py` downloads those files.
 - Hartree-Fock energies are the lowest stable solution found from several starting guesses.

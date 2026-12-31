@@ -113,6 +113,12 @@ Changed while building Task 9:
 | Nothing about failed calculations | They leave the fragments as they were | They are not in the history, so a resumed run could not know of them |
 | Summary without a calculation of its own | `MtaModel::record_at` gives the last one | Otherwise the final geometry would be computed twice |
 
+Changed while building Task 10:
+
+| Plan | Built | Why |
+|---|---|---|
+| In full only where that takes under an hour | α-Cyclodextrin in full although it took longer; only taxol with MTA | It was almost converged when the hour was noticed |
+
 ## Conventions every task relies on (my call)
 
 - **Atoms count from 0** in the library and from 1 in files, messages and on the command line.
@@ -443,8 +449,8 @@ ms.fragment(mol, goodness=4.0, max_atoms=None)    # dictionary, as the file of `
 - **The others** (α-tocopherol, taxol, α-cyclodextrin, β-carotene, folic acid, cholesterol) are optimized at HF/STO-3G with `metastudio optimize`, in full where that takes under an hour and otherwise with MTA at 4 Å. The README states which, with the command.
 - γ-Cyclodextrin and 1PRB are not needed here: α-cyclodextrin stands for compact rings. They stay on the list.
 
-- [ ] **Step 1:** Write the generator with a check of its formula, bond lengths and closest contacts. **Step 2:** Make the files, and record the source, method and checksum of each.
-- [ ] **Step 3:** Commit: `add benchmark geometries`.
+- [x] **Step 1:** Write the generator with a check of its formula, bond lengths and closest contacts. **Step 2:** Make the files, and record the source, method and checksum of each.
+- [x] **Step 3:** Commit: `add benchmark geometries`.
 
 ### Task 11: Does it meet the design? And PR 3
 
