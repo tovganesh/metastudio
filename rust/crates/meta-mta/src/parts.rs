@@ -29,12 +29,7 @@ pub(crate) fn parts(
     set: &FragmentSet,
     radical_atoms: &[usize],
 ) -> Result<(Vec<Part>, usize), MtaError> {
-    let atoms = m.atoms().len();
-    let all = |main: &AtomSet| main.iter().all(|atom| atom < atoms);
-    let covered = set.mains().iter().flat_map(AtomSet::iter);
-    if !set.mains().iter().all(all) || covered.collect::<AtomSet>().len() != atoms {
-        return Err(MtaError::OtherMolecule);
-    }
+    check_atoms(m, set)?;
     let radical = radical_unit(m, units, radical_atoms)?;
 
     let mut terms: BTreeMap<AtomSet, (TermKind, i32)> = BTreeMap::new();
@@ -100,6 +95,17 @@ pub(crate) fn parts(
         })
     });
     Ok((parts.collect::<Result<_, MtaError>>()?, pairs))
+}
+
+/// Refuses fragments of a molecule with another number of atoms.
+pub(crate) fn check_atoms(m: &Molecule, set: &FragmentSet) -> Result<(), MtaError> {
+    let atoms = m.atoms().len();
+    let all = |main: &AtomSet| main.iter().all(|atom| atom < atoms);
+    let covered = set.mains().iter().flat_map(AtomSet::iter);
+    if !set.mains().iter().all(all) || covered.collect::<AtomSet>().len() != atoms {
+        return Err(MtaError::OtherMolecule);
+    }
+    Ok(())
 }
 
 fn caps(units: &Units, atoms: &AtomSet) -> Vec<Cap> {

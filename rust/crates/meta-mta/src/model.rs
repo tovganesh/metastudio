@@ -8,7 +8,7 @@ use std::time::Instant;
 use meta_mol::{BOHR_IN_ANGSTROM, EnergyModel, Evaluation, ModelError, Molecule, Need};
 
 use crate::fragmenter::size;
-use crate::parts::{Part, parts};
+use crate::parts::{Part, check_atoms, parts};
 use crate::run::{Sum, run_jobs};
 use crate::{
     AtomRecord, AtomSet, FragmentLimits, FragmentSet, Fragmenter, MtaError, MtaRecord, TermDone,
@@ -17,12 +17,15 @@ use crate::{
 
 /// Below this R-goodness, in ångström, errors of many millihartree are common.
 const LOW_GOODNESS: f64 = 3.0;
+/// Given fragments get a warning below this share of their first R-goodness.
+const LOST_GOODNESS: f64 = 0.9;
 
 /// Makes the model for one term, which may remember its last calculation. `true` asks for more
 /// careful settings after a failure.
 pub type MakeModel = Box<dyn Fn(bool) -> Box<dyn EnergyModel> + Send + Sync>;
 
-/// Is told of each term when it is done, and can end the run by returning the reason.
+/// Is told of each term when it is done, and can end the run by returning the reason. It
+/// must not call the model.
 pub type Watch = Box<dyn Fn(&TermDone) -> ControlFlow<String> + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,18 +57,38 @@ enum Source {
     Given(FragmentSet),
 }
 
+/// Fragments in use.
+struct Chosen {
+    set: FragmentSet,
+    /// What they were made for. Only the positions may change.
+    molecule: Molecule,
+    /// The lowest R-goodness at the first geometry, in bohr.
+    first_goodness: f64,
+}
+
+/// What stays from one geometry to the next.
+#[derive(Default)]
+struct Memory {
+    chosen: Option<Chosen>,
+    /// Those of the last calculation.
+    models: HashMap<AtomSet, Box<dyn EnergyModel>>,
+    last: Option<(Molecule, MtaRecord)>,
+}
+
 /// The molecular tailoring approach as an energy model, on top of any other.
+///
+/// The fragments of one geometry are used for the next one as long as they meet the request and
+/// no caps clash, so that energies along a path can be compared.
 pub struct MtaModel {
     source: Source,
     options: MtaOptions,
     make: MakeModel,
     watch: Option<Watch>,
-    /// Those of the last calculation, for the next geometry.
-    models: Mutex<HashMap<AtomSet, Box<dyn EnergyModel>>>,
+    memory: Mutex<Memory>,
 }
 
 impl MtaModel {
-    /// Chooses the fragments itself, for every geometry.
+    /// Chooses the fragments itself, and again when a new geometry needs others.
     pub fn new(
         fragmenter: Box<dyn Fragmenter>,
         limits: FragmentLimits,
@@ -75,7 +98,7 @@ impl MtaModel {
         Self::from_source(Source::Automatic(fragmenter, limits), options, make)
     }
 
-    /// Always uses these fragments.
+    /// Uses these fragments. They only grow, where caps would clash at a new geometry.
     pub fn with_fragments(set: FragmentSet, options: MtaOptions, make: MakeModel) -> Self {
         Self::from_source(Source::Given(set), options, make)
     }
@@ -86,7 +109,7 @@ impl MtaModel {
             options,
             make,
             watch: None,
-            models: Mutex::new(HashMap::new()),
+            memory: Mutex::default(),
         }
     }
 
@@ -97,21 +120,105 @@ impl MtaModel {
         self
     }
 
+    /// Every setting that changes the energy, separated by "; ".
+    pub fn label(&self) -> String {
+        let mut parts = vec!["MTA".to_string()];
+        match &self.source {
+            Source::Automatic(_, limits) => {
+                // Without the last digits, which come from the conversion.
+                let goodness = (limits.goodness * BOHR_IN_ANGSTROM * 1e6).round() / 1e6;
+                parts.push(format!("R-goodness {goodness} Å"));
+                parts.push(match limits.most_atoms {
+                    Some(most) => format!("size limit {most}"),
+                    None => "size limit automatic".to_string(),
+                });
+            }
+            Source::Given(set) => parts.push(format!("given fragments {:016x}", set.id())),
+        }
+        if self.options.published_gradient {
+            parts.push("published gradient".to_string());
+        }
+        if !self.options.radical_atoms.is_empty() {
+            let mut atoms = self.options.radical_atoms.clone();
+            atoms.sort_unstable();
+            let atoms: Vec<String> = atoms.iter().map(|atom| (atom + 1).to_string()).collect();
+            parts.push(format!("radical atoms {}", atoms.join(",")));
+        }
+        parts.push(self.options.model.clone());
+        parts.join("; ")
+    }
+
+    /// The fragments in use, once there has been a calculation or [`follow`](Self::follow).
+    pub fn fragments(&self) -> Option<FragmentSet> {
+        self.lock().chosen.as_ref().map(|chosen| chosen.set.clone())
+    }
+
+    /// Chooses fragments as calculations at these positions, one after the other, would have, so
+    /// that an earlier run can be continued. What was in use before is forgotten.
+    pub fn follow(&self, m: &Molecule, earlier: &[Vec<[f64; 3]>]) -> Result<(), MtaError> {
+        let mut memory = self.lock();
+        *memory = Memory::default();
+        for positions in earlier {
+            let m = m.with_positions(positions)?.with_connectivity()?;
+            memory.chosen = Some(self.choose(&m, memory.chosen.as_ref())?);
+        }
+        Ok(())
+    }
+
+    /// The fragments for a geometry: those in use, if they still will do.
+    fn choose(&self, m: &Molecule, before: Option<&Chosen>) -> Result<Chosen, MtaError> {
+        let before = before.filter(|chosen| same_kind(&chosen.molecule, m));
+        let new = |set: FragmentSet| Chosen {
+            first_goodness: before.map_or_else(|| set.goodness(m).lowest, |c| c.first_goodness),
+            molecule: m.clone(),
+            set,
+        };
+        match &self.source {
+            Source::Automatic(fragmenter, limits) => {
+                let good = |set: &FragmentSet| {
+                    set.goodness(m).lowest >= limits.goodness && !set.has_clash(m)
+                };
+                match before.filter(|chosen| good(&chosen.set)) {
+                    Some(chosen) => Ok(new(chosen.set.clone())),
+                    None => fragmenter.fragment(m, limits).map(new),
+                }
+            }
+            Source::Given(given) => {
+                let set = before.map_or(given, |chosen| &chosen.set);
+                check_atoms(m, set)?;
+                if set.has_clash(m) {
+                    let mains = set.mains().to_vec();
+                    FragmentSet::new(m, &Units::new(m), mains, None).map(new)
+                } else {
+                    Ok(new(set.clone()))
+                }
+            }
+        }
+    }
+
     /// Computes all terms and adds them up. Runs on the threads of the current rayon pool.
     pub fn run(&self, m: &Molecule, need: Need) -> Result<MtaRecord, MtaError> {
         self.compute(m, need).map(|(record, _)| record)
     }
 
-    /// Also returns the fragments.
-    fn compute(&self, m: &Molecule, need: Need) -> Result<(MtaRecord, FragmentSet), MtaError> {
+    /// The energy and gradient of a geometry, without a calculation if it was the last one.
+    pub fn record_at(&self, m: &Molecule) -> Result<MtaRecord, MtaError> {
+        let known = self.lock().last.as_ref().and_then(|(last, record)| {
+            (last == m && record.gradient.is_some()).then(|| record.clone())
+        });
+        known.map_or_else(|| self.run(m, Need::Gradient), Ok)
+    }
+
+    /// Also returns the [`FragmentSet::id`].
+    fn compute(&self, m: &Molecule, need: Need) -> Result<(MtaRecord, u64), MtaError> {
         let start = Instant::now();
+        let asked = m;
         let m = &m.clone().with_connectivity()?;
-        let set = match &self.source {
-            Source::Automatic(fragmenter, limits) => fragmenter.fragment(m, limits)?,
-            Source::Given(set) => set.clone(),
-        };
-        let (parts, pairs) = parts(m, &Units::new(m), &set, &self.options.radical_atoms)?;
-        let terms = self.terms(&parts, need)?;
+        let memory = &mut *self.lock();
+        let chosen = self.choose(m, memory.chosen.as_ref())?;
+        let set = &chosen.set;
+        let (parts, pairs) = parts(m, &Units::new(m), set, &self.options.radical_atoms)?;
+        let terms = self.terms(&parts, need, &mut memory.models)?;
 
         let mut energy = Sum::default();
         for term in &terms {
@@ -125,6 +232,14 @@ impl MtaModel {
         if let Some(lowest) = lowest.filter(|&r| r < LOW_GOODNESS) {
             warnings.push(format!(
                 "with an R-goodness of only {lowest:.2} Å the error can be many millihartree"
+            ));
+        }
+        let first = chosen.first_goodness;
+        if matches!(self.source, Source::Given(_)) && goodness.lowest < LOST_GOODNESS * first {
+            warnings.push(format!(
+                "the R-goodness of the given fragments has fallen from {:.2} to {:.2} Å",
+                first * BOHR_IN_ANGSTROM,
+                goodness.lowest * BOHR_IN_ANGSTROM
             ));
         }
         warnings.extend(collected(&terms));
@@ -157,7 +272,7 @@ impl MtaModel {
             threads: rayon::current_num_threads(),
             goodness_angstrom: lowest,
             goodness_without_pendant_angstrom: angstrom(goodness.lowest_without_pendant),
-            relative_cost: relative_cost(m, &set),
+            relative_cost: relative_cost(m, set),
             pairs_apart: pairs_apart(m.atoms().len(), &parts),
             charge_corrections: pairs,
             fragments: set.mains().iter().map(from_one).collect(),
@@ -167,12 +282,21 @@ impl MtaModel {
             warnings,
             wall_seconds: start.elapsed().as_secs_f64(),
         };
-        Ok((record, set))
+        // Only now, since a failed calculation leaves no trace in the steps of an optimization,
+        // which `follow` goes by.
+        let id = set.id();
+        memory.chosen = Some(chosen);
+        memory.last = Some((asked.clone(), record.clone()));
+        Ok((record, id))
     }
 
     /// The results, in the order of the parts.
-    fn terms(&self, parts: &[Part], need: Need) -> Result<Vec<TermRecord>, MtaError> {
-        let mut kept = self.lock();
+    fn terms(
+        &self,
+        parts: &[Part],
+        need: Need,
+        kept: &mut HashMap<AtomSet, Box<dyn EnergyModel>>,
+    ) -> Result<Vec<TermRecord>, MtaError> {
         let models: Vec<Mutex<Box<dyn EnergyModel>>> = parts
             .iter()
             .map(|part| kept.remove(&part.atoms))
@@ -267,15 +391,15 @@ impl MtaModel {
         total
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<AtomSet, Box<dyn EnergyModel>>> {
+    fn lock(&self) -> MutexGuard<'_, Memory> {
         // After a panic elsewhere some models are missing, and are then made anew.
-        self.models.lock().unwrap_or_else(PoisonError::into_inner)
+        self.memory.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl EnergyModel for MtaModel {
     fn evaluate(&self, m: &Molecule, need: Need) -> Result<Evaluation, ModelError> {
-        let (record, set) = self.compute(m, need).map_err(|error| ModelError {
+        let (record, surface) = self.compute(m, need).map_err(|error| ModelError {
             message: error.to_string(),
             source: Some(Box::new(error)),
         })?;
@@ -283,9 +407,18 @@ impl EnergyModel for MtaModel {
             energy: record.energy,
             gradient: record.gradient,
             warnings: record.warnings,
-            surface: set.id(),
+            surface,
         })
     }
+}
+
+/// Whether the molecules differ in nothing but the positions of the atoms.
+fn same_kind(a: &Molecule, b: &Molecule) -> bool {
+    let elements = |m: &Molecule| m.atoms().iter().map(|a| a.element).collect::<Vec<_>>();
+    (a.charge(), a.multiplicity()) == (b.charge(), b.multiplicity())
+        && a.bonds() == b.bonds()
+        && a.formal_charges() == b.formal_charges()
+        && elements(a) == elements(b)
 }
 
 /// Results that cannot be used are failures.
@@ -341,4 +474,197 @@ fn pairs_apart(atoms: usize, parts: &[Part]) -> f64 {
 
 fn from_one(set: &AtomSet) -> Vec<usize> {
     set.iter().map(|atom| atom + 1).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::samples::{carbons, octane};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Counts its calculations, and fails while told to.
+    struct Counting(Arc<AtomicUsize>, Arc<Mutex<bool>>);
+
+    impl EnergyModel for Counting {
+        fn evaluate(&self, m: &Molecule, need: Need) -> Result<Evaluation, ModelError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if *self.1.lock().unwrap() {
+                return Err(ModelError {
+                    message: "no luck".to_string(),
+                    source: None,
+                });
+            }
+            Ok(Evaluation {
+                energy: 1.0,
+                gradient: (need == Need::Gradient).then(|| vec![[0.0; 3]; m.atoms().len()]),
+                warnings: Vec::new(),
+                surface: 0,
+            })
+        }
+    }
+
+    fn counting() -> (MakeModel, Arc<AtomicUsize>, Arc<Mutex<bool>>) {
+        let (count, fails) = (Arc::default(), Arc::default());
+        let (a, b) = (Arc::clone(&count), Arc::clone(&fails));
+        let make = Box::new(move |_| {
+            Box::new(Counting(Arc::clone(&a), Arc::clone(&b))) as Box<dyn EnergyModel>
+        });
+        (make, count, fails)
+    }
+
+    fn scaled(m: &Molecule, by: f64) -> Molecule {
+        let positions = m.atoms().iter().map(|a| a.position.map(|x| by * x));
+        m.with_positions(&positions.collect::<Vec<_>>()).unwrap()
+    }
+
+    /// Two fragments of octane that share its middle.
+    fn halves(m: &Molecule) -> FragmentSet {
+        let units = Units::new(m);
+        let part = |range: std::ops::Range<usize>| units.whole(&range.collect());
+        FragmentSet::new(m, &units, vec![part(0..5), part(3..8)], None).unwrap()
+    }
+
+    #[test]
+    fn given_fragments_stay_with_a_warning() {
+        let m = octane();
+        let (make, ..) = counting();
+        let model = MtaModel::with_fragments(halves(&m), MtaOptions::default(), make);
+        let fallen = |by: f64| {
+            let record = model.run(&scaled(&m, by), Need::Energy).unwrap();
+            assert_eq!(model.fragments().unwrap(), halves(&m));
+            record
+                .warnings
+                .iter()
+                .any(|w| w.contains("has fallen from"))
+        };
+        // The first geometry counts, not the one before.
+        assert_eq!(
+            [1.0, 0.95, 0.88, 0.95].map(fallen),
+            [false, false, true, false]
+        );
+
+        let positions = |by: f64| {
+            let atoms = scaled(&m, by);
+            atoms.atoms().iter().map(|a| a.position).collect()
+        };
+        model
+            .follow(&m, &[positions(0.95), positions(1.0)])
+            .unwrap();
+        assert!(!fallen(0.88));
+        assert!(fallen(0.84));
+    }
+
+    #[test]
+    fn given_fragments_grow_where_caps_clash() {
+        // Atoms 0 and 4 end a horseshoe and nearly touch when it is closed.
+        let bent = |open: f64| {
+            carbons(
+                &[
+                    [0.7 - open, 1.33, 0.0],
+                    [0.0, 0.0, 0.0],
+                    [1.0, -1.1, 0.0],
+                    [2.0, 0.0, 0.0],
+                    [1.3 + open, 1.33, 0.0],
+                    [1.0, -2.6, 0.0],
+                    [1.0, -4.1, 0.0],
+                ],
+                &[(0, 1), (1, 2), (2, 3), (3, 4), (2, 5), (5, 6)],
+            )
+        };
+        let mains = [vec![0, 1, 2, 3], vec![1, 2, 3, 4], vec![2, 5, 6]];
+        let mains = mains.map(|atoms| atoms.into_iter().collect()).to_vec();
+        let (open, closed) = (bent(2.5), bent(0.0));
+        let set = FragmentSet::new(&open, &Units::new(&open), mains, None).unwrap();
+        let (make, ..) = counting();
+        let model = MtaModel::with_fragments(set.clone(), MtaOptions::default(), make);
+        // Bare carbon atoms cannot be computed.
+        let first = model.choose(&open, None).unwrap();
+        assert_eq!(first.set, set);
+        let grown = model.choose(&closed, Some(&first)).unwrap();
+        assert_ne!(grown.set, set);
+        assert!(!grown.set.has_clash(&closed));
+        // They do not go back.
+        assert_eq!(model.choose(&open, Some(&grown)).unwrap().set, grown.set);
+    }
+
+    #[test]
+    fn failures_leave_the_fragments_alone() {
+        let m = octane();
+        let (make, _, fails) = counting();
+        let limits = FragmentLimits {
+            goodness: 2.9 / BOHR_IN_ANGSTROM,
+            most_atoms: None,
+        };
+        let fragmenter = Box::new(crate::SphereFragmenter);
+        let model = MtaModel::new(fragmenter, limits, MtaOptions::default(), make);
+        let first = model.evaluate(&m, Need::Energy).unwrap().surface;
+        // So much smaller that other fragments are needed.
+        let small = scaled(&m, 0.6);
+        *fails.lock().unwrap() = true;
+        assert!(model.evaluate(&small, Need::Energy).is_err());
+        assert_eq!(model.fragments().unwrap().id(), first);
+        *fails.lock().unwrap() = false;
+        assert_eq!(model.evaluate(&m, Need::Energy).unwrap().surface, first);
+        assert_ne!(model.evaluate(&small, Need::Energy).unwrap().surface, first);
+        // Nor does another molecule get these fragments.
+        let other = carbons(&[[0.0; 3], [1.5, 0.0, 0.0]], &[(0, 1)]);
+        model.run(&other, Need::Energy).unwrap();
+        assert_eq!(model.fragments().unwrap().mains().len(), 1);
+    }
+
+    #[test]
+    fn the_last_geometry_is_not_computed_again() {
+        let m = octane();
+        let (make, count, _) = counting();
+        let model = MtaModel::with_fragments(halves(&m), MtaOptions::default(), make);
+        let computed = |m: &Molecule, need: Option<Need>| {
+            count.store(0, Ordering::Relaxed);
+            let record = need.map_or_else(|| model.record_at(m), |need| model.run(m, need));
+            assert_eq!(
+                record.unwrap().gradient.is_some(),
+                need != Some(Need::Energy)
+            );
+            count.load(Ordering::Relaxed)
+        };
+        assert_eq!(computed(&m, Some(Need::Energy)), 3);
+        assert_eq!(computed(&m, None), 3);
+        assert_eq!(computed(&m, None), 0);
+        assert_eq!(computed(&scaled(&m, 1.01), None), 3);
+    }
+
+    #[test]
+    fn labels_have_every_setting() {
+        let m = octane();
+        let options = MtaOptions {
+            published_gradient: true,
+            radical_atoms: vec![6, 2],
+            workers: 3,
+            model: "method HF; basis STO-3G".to_string(),
+        };
+        let limits = |most_atoms| FragmentLimits {
+            goodness: 4.0 / BOHR_IN_ANGSTROM,
+            most_atoms,
+        };
+        let automatic = |most, options: &MtaOptions| {
+            let fragmenter = Box::new(crate::SphereFragmenter);
+            MtaModel::new(fragmenter, limits(most), options.clone(), counting().0).label()
+        };
+        assert_eq!(
+            automatic(Some(40), &options),
+            "MTA; R-goodness 4 Å; size limit 40; published gradient; radical atoms 3,7; \
+             method HF; basis STO-3G"
+        );
+        let plain = MtaOptions {
+            model: "HF".to_string(),
+            ..MtaOptions::default()
+        };
+        assert_eq!(
+            automatic(None, &plain),
+            "MTA; R-goodness 4 Å; size limit automatic; HF"
+        );
+        let given = MtaModel::with_fragments(halves(&m), plain, counting().0).label();
+        let id = halves(&m).id();
+        assert_eq!(given, format!("MTA; given fragments {id:016x}; HF"));
+    }
 }

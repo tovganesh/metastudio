@@ -927,6 +927,7 @@ version = "0.1.0"
 dependencies = [
  "approx",
  "meta-mol",
+ "meta-opt",
  "meta-scf",
  "rayon",
  "serde",
@@ -957,7 +958,6 @@ dependencies = [
  "meta-opt",
  "meta-scf",
  "pyo3",
- "serde",
  "serde_json",
 ]
 

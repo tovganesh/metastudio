@@ -535,3 +535,64 @@ fn tailoring_that_is_refused() {
         assert!(!text(&output.stdout).contains("Energy"), "{arguments}");
     }
 }
+
+#[test]
+fn optimization_with_fragments() {
+    let folder = Folder::new("mta-optimization");
+    // Longer than at the minimum, so that the first fragments do not last.
+    let lines = hexane();
+    let mut lines = lines.lines();
+    let mut longer = format!("{}\n\n", lines.next().unwrap());
+    for atom in lines.skip(1) {
+        let mut fields = atom.split_whitespace();
+        longer += fields.next().unwrap();
+        for x in fields {
+            longer += &format!(" {:.6}", 1.05 * x.parse::<f64>().unwrap());
+        }
+        longer += "\n";
+    }
+    std::fs::write(folder.0.join("hexane.xyz"), longer).unwrap();
+    let command = "optimize hexane.xyz --method hf --basis sto-3g --mta 2.65 --max-atoms 17";
+    let output = folder.run(&format!("{command} --json r.json"));
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let printed = text(&output.stdout);
+    let steps: Vec<&str> = printed.lines().filter(|l| l.contains("e-")).collect();
+    assert!(printed.contains("New fragments, now "), "{printed}");
+    let json = std::fs::read_to_string(folder.0.join("r.json")).unwrap();
+    let record: MtaRecord = serde_json::from_str(&json).unwrap();
+    assert!((energy_of(&printed) - record.energy).abs() < 1e-8);
+    assert!(record.goodness_angstrom.unwrap() >= 2.65);
+    let comment = std::fs::read_to_string(folder.0.join("hexane-opt.xyz")).unwrap();
+    assert!(
+        comment.contains("MTA, method hf, basis sto-3g"),
+        "{comment}"
+    );
+
+    // Stopped before the fragments change and continued, it takes the same way, and knows which
+    // fragments it had.
+    let change = printed.lines().position(|l| l.contains("New fragments"));
+    let first = printed.lines().position(|l| l.contains("e-")).unwrap();
+    let before = change.unwrap() - first;
+    let files = "--out b.xyz --history b.jsonl";
+    let short = folder.run(&format!("{command} {files} --max-steps {before}"));
+    assert_eq!(short.status.code(), Some(1));
+    let other = command.replace("2.65", "2.7");
+    let refused = folder.run(&format!("{other} {files} --resume"));
+    let message = text(&refused.stderr);
+    assert!(
+        message.contains("R-goodness 2.65 Å, not R-goodness 2.7 Å"),
+        "{message}"
+    );
+    let rest = folder.run(&format!("{command} {files} --resume"));
+    assert_eq!(rest.status.code(), Some(0), "{}", text(&rest.stderr));
+    let continued = text(&rest.stdout);
+    assert!(continued.contains("New fragments"), "{continued}");
+    assert!((energy_of(&continued) - record.energy).abs() < 1e-7);
+    assert_eq!(line(&continued, "Optimized "), line(&printed, "Optimized "));
+    assert!(steps.len() > 3);
+
+    let refused = folder.run(&format!(
+        "{command} --out c.xyz --history c.jsonl --density-fitting"
+    ));
+    assert!(text(&refused.stderr).contains("density fitting"));
+}
