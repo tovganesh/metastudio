@@ -332,6 +332,8 @@ Acceptance: reaches the same minima as an established optimizer on about 20 smal
 
 The 2009 paper [3] sets the character: everything is programmable, common tasks are visible, and large molecules are practical to navigate.
 
+The details are in the [design of the desktop application](2027-01-01-desktop-application-design.md), which decides where the two differ.
+
 ### Kept from the original
 
 - Workspaces that group molecules, fragment schemes, properties, scripts and results.
