@@ -2,6 +2,11 @@
 
 A second MTA flow, beside the capped one of [the main design](2026-12-25-metastudio-rust-design.md), section 6, and its [plan](../plans/2026-12-28-molecular-tailoring.md). It replaces nothing there.
 
+> **Status, 1 January 2027: not to be built as designed.** With basis sets larger than STO-3G the SCF
+> of section 5 can collapse or fail to converge. A stable form was found, but its errors are 14 to
+> 1,800 times those of the capped flow with the same fragments. Section 9 has the figures. Sections
+> 1 to 8 are the design as it was before, with corrections marked.
+
 Items marked **(my call)** are Claude's choices. Energies are in millihartree (mEh) unless stated.
 
 ## 1. Intent
@@ -35,7 +40,7 @@ What follows from this:
 - **No caps.** No bond is cut, so caps, clashes between them and their share of the gradient do not arise.
 - **No signs with exact integrals.** Adding fragments and subtracting overlaps counts each quartet inside any fragment exactly once, and every other one not at all. So the MTA sum equals a yes-or-no question for each quartet. This held for 280,000 random sets of four atoms in the prototype's 14 fragmentations. The prototype used the signed sum; the engine can ask the question.
 - **Charged groups need no correction,** because all Coulomb terms are complete.
-- **It is a proper SCF.** The rule depends on atoms only and has the symmetry of the integrals. So the Fock matrix is the derivative of the energy, and the usual gradient formula holds with the same rule applied to its exchange part.
+- **It is a proper SCF (corrected: only formally; it is not stable, see section 9).** The rule depends on atoms only and has the symmetry of the integrals. So the Fock matrix is the derivative of the energy, and the usual gradient formula holds with the same rule applied to its exchange part.
 - **One fragment that holds the whole molecule gives the full calculation.**
 
 The error is the exchange between places that never share a fragment. It has no guaranteed sign or bound.
@@ -83,7 +88,7 @@ A throwaway script around PySCF 2.15.1, with fragments from the Python prototype
 
   Fitting itself was off by 1.2, with or without fragments. For the helix at 4.28 Å fitting in fragments saved almost nothing: 31.4 s against 34.3 s, on a machine shared with other runs.
 
-**Not tried:** gradients, density functionals, optimization, anything above 96 atoms, and α-cyclodextrin, whose run was stopped by its time limit.
+**Not tried:** a full SCF with a basis set larger than STO-3G, which section 9 adds; gradients, density functionals, optimization, anything above 96 atoms, and α-cyclodextrin, whose run was stopped by its time limit.
 
 ## 4. Approaches
 
@@ -179,8 +184,57 @@ A starting guess from fragments would suit this flow too. It is left for later.
 
 ## 8. Order of work
 
+**Corrected:** step 1 is done. Steps 2 and 3 are not started, because of section 9.
+
 1. PR 1 of the MTA plan: automatic fragmentation. Both flows need it.
 2. Stage 1 as one pull request, with its comparison. The capped column of the table needs PR 2 of the MTA plan, and is added when that exists.
 3. The test of section 6, then the author's decision.
 
 The other pull requests of the MTA plan do not depend on this and keep their order.
+
+## 9. What was found afterwards
+
+Throwaway scripts around PySCF 2.15.1, for Hartree-Fock on two straight alkanes and an all-trans polyene, C10H12. Geometries are idealized, not optimized. Fragments are those of `metastudio fragment`. d functions are Cartesian.
+
+### The design is not stable
+
+Error against the full calculation. The full SCF took 7 to 9 iterations.
+
+| Molecule, basis set | R-goodness, Å | At the full density | After SCF | Iterations |
+|---|---|---|---|---|
+| Hexane, STO-3G | 2.54 | 6.01 | 5.83 | 7 |
+| Hexane, 6-31G(d) | 2.54 | 31.3 | **about −278,000** | not converged in 50 |
+| Hexane, 6-31G(d) | 3.90 | 0.005 | 0.229 | 18 |
+| Decane, STO-3G | 3.90 | 0.0003 | −0.0011 | 7 |
+| Decane, 6-31G | 3.90 | 0.188 | 1.49 | **not converged in 50** |
+| Decane, 6-31G(d) | 5.07 | −0.002 | −0.088 | **not converged in 50** |
+
+**Likely cause:** the matrix of all exact integrals has no negative eigenvalues, and with quartets left out it has. The SCF can then lower the energy by moving electrons into the missing part. Larger basis sets make that easier. The runs of section 3 were in STO-3G, or without a new SCF, so they did not show it.
+
+### Three other forms
+
+1. **One fragment for each localized orbital,** cut off at the edge of the fragment: no signs, but worse. None of six cases converged. Basis functions overlap, so an orbital that is cut off can become larger than the whole one.
+2. **The same with Boys orbitals, projected onto the fragment** by least squares instead of cut off: no collapse, but three of six cases did not converge in 30 iterations. Errors were 0.3 to 22.
+3. **The signed sum, projected:** for each fragment and overlap, the density and the exchange matrix are projected onto its functions. **This was stable in every case,** with as many iterations as the full SCF.
+
+The third form, beside the capped flow with the same fragments:
+
+| Molecule, basis set | R-goodness, Å | Projected exchange | The same, with exact exchange once at the end | Capped MTA |
+|---|---|---|---|---|
+| Hexane, 6-31G(d) | 2.54 | −95.4 | 9.08 | −1.18 |
+| Hexane, 6-31G(d) | 3.90 | −2.51 | 0.255 | 0.010 |
+| Hexane, 6-31+G(d) | 3.90 | −15.6 | 1.52 | 0.009 |
+| Decane, 6-31G | 3.90 | −14.3 | 1.43 | 0.022 |
+| Decane, 6-31G(d) | 3.90 | −12.1 | 1.18 | 0.024 |
+| Decane, 6-31G(d) | 5.07 | −0.83 | not run | −0.005 |
+| C10H12, 6-31G(d) | 3.75 | −7.42 | 0.856 | 0.542 |
+| C10H12, 6-31G(d) | 4.83 | −1.10 | 0.087 | 0.066 |
+
+- The error falls with R-goodness, but is far larger than that of capped MTA, and grows with diffuse functions.
+- One exact exchange at the end removes most of it. That costs a full exchange build, still leaves more error than capped MTA, and the usual gradient formula would no longer hold.
+
+### What follows
+
+- **Recommended: do not build stage 1.** It would save little time by design, and the stable form loses the accuracy that was its reason.
+- **Stage 2** uses the same signed sum and may have the same trouble. Its speed was the attraction, so a trial would have to show stability first.
+- **Still open:** a form that is both stable and accurate. Compact, charged and open-shell molecules, density functionals and gradients were not tried. In section 3, this flow did best for the charged peptide and the helix, where capped MTA does worst, but in STO-3G only.
