@@ -53,6 +53,16 @@ pub enum MtaError {
         atoms: Vec<usize>,
         reason: String,
     },
+    /// A calculation for second derivatives.
+    #[error("the calculation with atom {} moved failed: {reason}", atom + 1)]
+    Moved { atom: usize, reason: String },
+    #[error(
+        "second derivatives need the same model at all geometries, but it changed in between, for \
+         example its fragments"
+    )]
+    SurfaceChanged,
+    #[error("cannot find vibrations from these second derivatives: {0}")]
+    SecondDerivatives(String),
     #[error("a multiplicity of {multiplicity} needs the atoms that carry the unpaired electrons")]
     RadicalAtomsNeeded { multiplicity: u32 },
     #[error("the atoms that carry unpaired electrons need a multiplicity above 1")]

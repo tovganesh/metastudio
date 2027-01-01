@@ -9,7 +9,8 @@ use meta_basis::AngularKind;
 use meta_mol::{BOHR_IN_ANGSTROM, EnergyModel, Molecule, Need, read_file, write_file};
 use meta_mta::{
     FragmentLimits, FragmentSet, Fragmenter, MakeModel, MtaModel, MtaOptions, MtaRecord,
-    SphereFragmenter, TermDone, relative_cost,
+    SphereFragmenter, TermDone, VibrationRecord, hessian, not_optimized, relative_cost,
+    vibration_record,
 };
 use meta_opt::{Header, History, OptError, OptOptions, Optimized, Progress, optimize_with_history};
 use meta_scf::{GridSpec, QmEngine, RunRecord, ScfOptions, Theory};
@@ -17,6 +18,8 @@ use serde::Serialize;
 
 /// Debye in one atomic unit of dipole moment.
 const DEBYE: f64 = 2.541746;
+/// Kilojoules per mole in one hartree.
+const KILOJOULE: f64 = 2625.4996;
 /// The R-goodness that `--mta` asks for by itself, in ångström.
 const DEFAULT_GOODNESS: f64 = 4.0;
 
@@ -36,6 +39,8 @@ enum Command {
     Gradient(RunOptions),
     /// Find the geometry of lowest energy near the given one
     Optimize(OptimizeOptions),
+    /// Find the vibrations of an optimized molecule and its zero-point energy
+    Frequencies(RunOptions),
     /// Divide a large molecule into overlapping fragments, for the molecular tailoring approach
     Fragment(FragmentOptions),
 }
@@ -158,6 +163,7 @@ fn main() -> ExitCode {
         Command::Energy(options) => run(&options, Need::Energy),
         Command::Gradient(options) => run(&options, Need::Gradient),
         Command::Optimize(options) => optimize(&options),
+        Command::Frequencies(options) => vibrations(&options),
         Command::Fragment(options) => fragment(&options),
     };
     match result {
@@ -199,6 +205,50 @@ fn tailor(
     println!();
     show_tailored(&record, &title);
     save(&record, options)
+}
+
+/// Computes the vibrations, whole or from fragments.
+fn vibrations(o: &RunOptions) -> Result<(), String> {
+    let options = &o.options;
+    let (molecule, engine) = prepare(options)?;
+    let engine = engine.for_second_derivatives();
+    let watch = &mut |done: usize, of: usize| {
+        show_progress(done, of);
+        ControlFlow::Continue(())
+    };
+    let Some(goodness) = o.tailoring.mta else {
+        let engine = engine.reusing_density();
+        let record = engine.record_at(&molecule).map_err(|e| e.to_string())?;
+        show(&record);
+        let gradient = record.gradient.clone().unwrap_or_default();
+        warn_early(&gradient);
+        let found = hessian(&molecule, &engine, watch).map_err(|e| e.to_string())?;
+        let known = record.warnings.clone();
+        let record =
+            vibration_record(&molecule, record, &gradient, found).map_err(|e| e.to_string())?;
+        show_vibrations(&record, &known);
+        return save(&record, options);
+    };
+    let title = title(&engine);
+    let (molecule, model) = tailored(&o.tailoring, goodness, molecule, engine, Need::Gradient)?;
+    let record = model.record_at(&molecule).map_err(|e| e.to_string())?;
+    show_tailored(&record, &title);
+    let gradient = record.gradient.clone().unwrap_or_default();
+    warn_early(&gradient);
+    let found = model.hessian(&molecule, watch).map_err(|e| e.to_string())?;
+    let known = record.warnings.clone();
+    let record =
+        vibration_record(&molecule, record, &gradient, found).map_err(|e| e.to_string())?;
+    show_vibrations(&record, &known);
+    save(&record, options)
+}
+
+/// Says that the geometry is not optimized before the long part.
+fn warn_early(gradient: &[[f64; 3]]) {
+    if let Some(warning) = not_optimized(gradient) {
+        eprintln!("warning: {warning}");
+    }
+    println!();
 }
 
 fn title(engine: &QmEngine) -> String {
@@ -612,6 +662,33 @@ fn show_gradient<'a>(symbols: impl Iterator<Item = &'a str>, gradient: &[[f64; 3
     for (i, (symbol, [x, y, z])) in symbols.zip(gradient).enumerate() {
         println!("{:4} {symbol:2} {x:13.8} {y:13.8} {z:13.8}", i + 1);
     }
+}
+
+/// Shows about ten lines in all.
+fn show_progress(done: usize, of: usize) {
+    // Always two more than before.
+    let tenth = |done: usize| 10 * done / of;
+    if tenth(done) > tenth(done - 2) {
+        println!("{done}/{of} gradients");
+    }
+}
+
+/// Leaves out the warnings that are known, or were given before the second derivatives.
+fn show_vibrations<R>(record: &VibrationRecord<R>, known: &[String]) {
+    for warning in &record.warnings {
+        if !known.contains(warning) && !warning.starts_with("the geometry is not optimized") {
+            eprintln!("warning: {warning}");
+        }
+    }
+    println!("\nMode   Wavenumber in cm⁻¹");
+    for (i, wavenumber) in record.wavenumbers.iter().enumerate() {
+        println!("{:4} {wavenumber:12.2}", i + 1);
+    }
+    let energy = record.zero_point_energy;
+    println!(
+        "\nZero point  {energy:.8} hartree, {:.2} kJ/mol",
+        energy * KILOJOULE
+    );
 }
 
 fn show_step(p: &Progress) {

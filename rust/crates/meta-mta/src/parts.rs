@@ -19,6 +19,16 @@ pub(crate) struct Part {
     pub molecule: Molecule,
 }
 
+impl Part {
+    /// The same calculation with the atoms of the whole molecule at these positions.
+    pub fn at(&self, m: &Molecule) -> Result<Molecule, MtaError> {
+        let atoms = self.atoms.iter().map(|i| m.atoms()[i].position);
+        let caps = self.caps.iter().map(|cap| cap.position(m));
+        let positions: Vec<[f64; 3]> = atoms.chain(caps).collect();
+        Ok(self.molecule.with_positions(&positions)?)
+    }
+}
+
 /// All calculations for a molecule, and the number of pairs of charged groups among them.
 ///
 /// Groups that carry a charge and share no fragment do not feel each other in the sum over

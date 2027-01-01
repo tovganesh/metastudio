@@ -86,6 +86,16 @@ impl QmEngine {
         }
     }
 
+    /// The same, converged well enough for differences of gradients. They magnify errors of the
+    /// gradient a hundred times.
+    #[must_use]
+    pub fn for_second_derivatives(mut self) -> Self {
+        let o = &mut self.options;
+        o.energy_tol = o.energy_tol.min(1e-9);
+        o.gradient_tol = o.gradient_tol.min(1e-7);
+        self
+    }
+
     /// The same with more iterations, for a calculation that failed.
     #[must_use]
     pub fn careful(mut self) -> Self {

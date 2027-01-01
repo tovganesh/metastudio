@@ -234,3 +234,43 @@ def test_an_optimization_with_fragments_can_be_interrupted(hexane):
     threading.Timer(0.2, signal.raise_signal, [signal.SIGINT]).start()
     with pytest.raises(KeyboardInterrupt):
         model.optimize(hexane)
+
+
+def test_frequencies(water):
+    engine = ms.QM("hf", "6-31g*")
+    molecule = engine.optimize(ms.Molecule.from_file(water)).molecule
+    result = engine.frequencies(molecule)
+    # PySCF at its own minimum.
+    assert np.abs(result.wavenumbers - [1826.55, 4070.46, 4188.70]).max() < 5
+    assert result.modes.shape == (3, 3, 3)
+    assert abs(result.zero_point_energy - 0.5 * result.wavenumbers.sum() / 219474.63) < 1e-9
+    assert abs(result.energy - engine.energy(molecule).energy) < 1e-7
+    assert result.record["warnings"] == []
+    assert result.record["calculation"]["energy"] == result.energy
+    assert "hf/6-31G*" in repr(result)
+
+    fragments = ms.MTA(engine).frequencies(molecule)
+    assert np.abs(fragments.wavenumbers - result.wavenumbers).max() < 0.5
+    assert "MTA hf/6-31g*" in repr(fragments)
+    stretched = ms.QM("hf", "sto-3g").frequencies(ms.Molecule.from_file(water))
+    assert "not optimized" in stretched.record["warnings"][0]
+    with pytest.raises(ms.CalculationError, match="density fitting"):
+        ms.QM("hf", "sto-3g", density_fitting=True).frequencies(molecule)
+
+
+def test_frequencies_of_an_atom(tmp_path):
+    path = tmp_path / "helium.xyz"
+    path.write_text("1\n\nHe 0 0 0\n")
+    result = ms.QM("hf", "sto-3g").frequencies(ms.Molecule.from_file(path))
+    assert result.wavenumbers.shape == (0,)
+    assert result.modes.shape == (0, 1, 3)
+
+
+def test_frequencies_can_be_interrupted(hexane):
+    engine = ms.QM("hf", "sto-3g")
+    for model in (engine, ms.MTA(engine, goodness=3.0, max_atoms=16)):
+        threading.Timer(1.5, signal.raise_signal, [signal.SIGINT]).start()
+        start = time.perf_counter()
+        with pytest.raises(KeyboardInterrupt):
+            model.frequencies(hexane)
+        assert time.perf_counter() - start < 30

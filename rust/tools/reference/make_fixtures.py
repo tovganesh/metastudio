@@ -1,6 +1,6 @@
 """Compute the reference values in rust/fixtures with PySCF. See README.md.
 
-Usage: python make_fixtures.py {hf,dft,ri,opt,grids,functionals,lebedev,timing,speed}...
+Usage: python make_fixtures.py {hf,dft,ri,hessian,frequencies,opt,grids,functionals,lebedev,timing,speed}...
 """
 
 import json
@@ -18,9 +18,11 @@ import basis_set_exchange as bse
 import numpy as np
 import pyscf
 from basis_set_exchange.writers import write_formatted_basis_str
-from pyscf import dft, gto, lib, scf
+from pyscf import dft, gto, hessian, lib, scf  # noqa: F401, hessian adds Hessian() to scf
+from pyscf.data import elements, nist
 from pyscf.dft import gen_grid, libxc
 from pyscf.gto.basis import parse_nwchem
+from pyscf.hessian import thermo
 from scipy.linalg import expm
 
 RUST = pathlib.Path(__file__).resolve().parents[2]
@@ -391,6 +393,102 @@ def make_ri():
 
 # ---------------------------------------------------------------- geometry optimizations
 
+def make_hessian():
+    """Analytic second derivatives, checked with differences of gradients."""
+    atoms = [(s, tuple(round(float(x), 12) for x in p)) for s, p in WATER]
+    case = ("water", atoms, 0, 1, "6-31G*", True)
+
+    def solved(atoms):
+        method = scf.RHF(molecule((case[0], atoms, *case[2:])))
+        method.conv_tol, method.conv_tol_grad = 1e-13, 1e-9
+        method.kernel()
+        assert method.converged
+        return method
+
+    method = solved(atoms)
+    n = 3 * len(atoms)
+    matrix = method.Hessian().kernel().transpose(0, 2, 1, 3).reshape(n, n)
+    step = 1e-3
+    for k in range(n):
+        slopes = []
+        for by in (step, -step):
+            moved = [(s, [*p]) for s, p in atoms]
+            moved[k // 3][1][k % 3] += by
+            slopes.append(solved(moved).nuc_grad_method().kernel().ravel())
+        assert abs((slopes[0] - slopes[1]) / (2 * step) - matrix[k]).max() < 1e-5
+    row = describe(case, method.mol) | {
+        "energy": round(float(method.e_tot), 11),
+        "hessian": rounded(matrix),
+    }
+    note = "analytic, RHF; rows and columns are x, y, z of each atom in turn"
+    write("hessian.json", {"about": {"units": UNITS + "^2", "hessian": note}, "cases": [row]})
+
+
+def stationary(name, atoms, basis):
+    """The nearest geometry without forces, by Newton steps. It can be a saddle point."""
+    symbols = [s for s, _ in atoms]
+    x = np.array([p for _, p in atoms], dtype=float) / BOHR
+    for _ in range(50):
+        x = x.round(12)
+        case = (name, [(s, tuple(p)) for s, p in zip(symbols, x)], 0, 1, basis, True)
+        method = scf.RHF(molecule(case))
+        method.conv_tol, method.conv_tol_grad = 1e-13, 1e-9
+        method.kernel()
+        assert method.converged
+        slope = method.nuc_grad_method().kernel()
+        n = x.size
+        matrix = method.Hessian().kernel().transpose(0, 2, 1, 3).reshape(n, n)
+        if abs(slope).max() < 1e-7:
+            return case, method, matrix
+        # Without translations and rotations, for which the matrix has almost no curvature.
+        step = -np.linalg.pinv(matrix, rcond=1e-3, hermitian=True) @ slope.ravel()
+        x = x + step.reshape(-1, 3) * min(1, 0.2 / abs(step).max())
+    raise RuntimeError(name)
+
+
+def make_frequencies():
+    """Harmonic wavenumbers with the masses of the most common isotopes, imaginary ones negative."""
+    molecules = [
+        ("water", [("O", (0, 0, 0)), ("H", (0.95, 0, 0)), ("H", (-0.24, 0.92, 0))], "6-31G*"),
+        ("carbon-dioxide", linear(("C", 0), ("O", 1.14), ("O", -1.14)), "6-31G*"),
+        (
+            "formaldehyde",
+            [("C", (0, 0, 0)), ("O", (0, 0, 1.18)), ("H", (0, 0.93, -0.58)), ("H", (0, -0.93, -0.58))],
+            "6-31G*",
+        ),
+        (
+            "flat-urea",
+            [
+                ("C", (0, 0, 0.14)), ("O", (0, 0, 1.36)),
+                ("N", (0, 1.16, -0.61)), ("N", (0, -1.16, -0.61)),
+                ("H", (0, 2.02, -0.10)), ("H", (0, -2.02, -0.10)),
+                ("H", (0, 1.15, -1.61)), ("H", (0, -1.15, -1.61)),
+            ],
+            "STO-3G",
+        ),
+    ]  # fmt: skip
+    rows = []
+    for name, atoms, basis in molecules:
+        case, method, matrix = stationary(name, atoms, basis)
+        n = len(atoms)
+        masses = np.array([elements.COMMON_ISOTOPE_MASSES[gto.charge(s)] for s, _ in atoms])
+        blocks = matrix.reshape(n, 3, n, 3).transpose(0, 2, 1, 3)
+        found = thermo.harmonic_analysis(method.mol, blocks, mass=masses)["freq_wavenumber"]
+        found = sorted(float(np.real(w) - np.imag(w)) for w in np.asarray(found, dtype=complex))
+        print(name, [round(w, 2) for w in found], flush=True)
+        rows.append(
+            describe(case, method.mol)
+            | {
+                "energy": round(float(method.e_tot), 11),
+                "masses": masses.tolist(),
+                "hessian": rounded(matrix),
+                "wavenumbers": [round(w, 4) for w in found],
+            }
+        )
+    note = "cm^-1, imaginary ones negative; masses of the most common isotopes in dalton"
+    write("frequencies.json", {"about": {"units": UNITS + "^2", "wavenumbers": note}, "cases": rows})
+
+
 # The limits of meta-opt: largest and RMS gradient, largest and RMS step, in atomic units.
 OPT_LIMITS = (4.5e-4, 3e-4, 1.8e-3, 1.2e-3)
 # Every coordinate of a start is moved by up to this, in ångström, so that symmetry cannot hold a
@@ -705,6 +803,8 @@ COMMANDS = {
     "hf": make_hf,
     "dft": make_dft,
     "ri": make_ri,
+    "hessian": make_hessian,
+    "frequencies": make_frequencies,
     "opt": make_opt,
     "grids": make_grids,
     "functionals": make_functionals,

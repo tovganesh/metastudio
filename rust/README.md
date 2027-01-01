@@ -1,9 +1,9 @@
 # MeTA Studio in Rust
 
 The current version of MeTA Studio, written from the ground up. So far it is a quantum chemistry
-engine: Hartree-Fock and density functional energies, gradients and optimized geometries, from the
-command line, from Python, and as Rust libraries. The molecular tailoring approach (MTA) computes
-energies and gradients of large molecules from overlapping fragments, and optimizes their geometries.
+engine: Hartree-Fock and density functional energies, gradients, optimized geometries and
+vibrational frequencies, from the command line, from Python, and as Rust libraries. The molecular
+tailoring approach (MTA) computes the same for large molecules from overlapping fragments.
 It and the desktop application are described in the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md).
 
 ## Use
@@ -16,6 +16,7 @@ cargo build --release -p meta-cli
 target/release/metastudio energy water.xyz --method b3lyp5 --basis "6-31G*"
 target/release/metastudio gradient water.xyz --method hf --basis cc-pvtz --json out.json
 target/release/metastudio optimize ethanol.xyz --method hf --basis "6-31G*"
+target/release/metastudio frequencies ethanol-opt.xyz --method hf --basis "6-31G*"
 ```
 
 `metastudio energy --help` lists the options. A calculation that fails prints the reason, and no
@@ -24,6 +25,12 @@ energy. The JSON file records every setting next to the results.
 `optimize` writes the final geometry to `ethanol-opt.xyz` and every step to `ethanol-opt.jsonl`,
 beside the input. If it is stopped or runs out of steps, the same command with `--resume` goes on
 where it was; `--max-steps` counts the earlier steps too. Neither file is ever overwritten.
+
+`frequencies` gives the harmonic wavenumbers and the zero-point energy of a molecule that was
+optimized with the same method and basis set, for the most common isotopes. It computes 6 gradients
+for each atom. Imaginary frequencies are shown as negative, with a warning, because the geometry is
+then not a minimum. There is also a warning if the geometry was not optimized. The JSON file has how
+each vibration moves the atoms, and the second derivatives.
 
 `fragment` divides a large molecule for the molecular tailoring approach:
 
@@ -58,6 +65,8 @@ no longer meets the R-goodness asked for; then new ones are chosen, and a line s
 fragments are kept, with a warning if their R-goodness falls by more than 10%. `--resume` works as
 without fragments, and needs the same MTA options.
 
+`metastudio frequencies` takes them too, and differentiates each fragment and overlap on its own.
+
 For Python 3.10 or later:
 
 ```
@@ -78,6 +87,10 @@ r.steps, r.energy
 r.molecule.positions             # NumPy array, ångström
 r.molecule.to_file("water-opt.xyz")
 
+r = ms.QM(method="hf", basis="6-31g*").frequencies(r.molecule)   # MTA has it too
+r.wavenumbers                    # NumPy array, cm⁻¹, imaginary ones negative
+r.modes, r.zero_point_energy, r.record["warnings"]
+
 mol = ms.Molecule.from_file("taxol.sdf")
 r = ms.MTA(ms.QM("hf", "6-31g*"), goodness=4.0).gradient(mol)
 r.energy, r.record["terms"]
@@ -95,8 +108,8 @@ orbitals and densities on a grid, and cube files.
 | | |
 |---|---|
 | Methods | Hartree-Fock (`hf`), `svwn5`, `pbe`, `pbe0`, `b3lyp5`, `b3lyp-rpa`; restricted for singlets, otherwise unrestricted |
-| Large molecules | MTA energies, gradients and optimized geometries with any of the methods, with a correction for charged groups in different fragments |
-| Results | Energy, analytic gradient, geometry of lowest energy, dipole, Mulliken charges; from Rust also orbitals, density and electrostatic potential on a grid |
+| Large molecules | MTA energies, gradients, optimized geometries and vibrational frequencies with any of the methods, with a correction for charged groups in different fragments |
+| Results | Energy, analytic gradient, geometry of lowest energy, harmonic frequencies, zero-point energy, dipole, Mulliken charges; from Rust also orbitals, density and electrostatic potential on a grid |
 | Basis sets | STO-3G, 3-21G, the 6-31G and 6-311G families, cc-pVDZ, cc-pVTZ, def2-SVP, def2-TZVP |
 | Elements | At most H to Kr, all electrons; each basis set has its own range |
 | Files | XYZ, SDF and MOL (V2000), in ångström |
@@ -120,6 +133,7 @@ Checked against [PySCF](https://pyscf.org) 2.15.1, whose results are stored in `
 | Density functional energies on the same grid, 10 molecules with 5 functionals | 1e-7 hartree |
 | Density-fitted energies, 4 cases | 1e-7 hartree |
 | Gradients, the same molecules, and finite differences | 1e-6 hartree/bohr |
+| Hartree-Fock frequencies, 4 molecules | 0.2 cm⁻¹ |
 
 MTA was compared with the full calculation at HF/STO-3G, in millihartree:
 
@@ -148,6 +162,9 @@ At HF/6-31G(d), for eight molecules of 51 to 152 atoms, again in millihartree:
 
 Optimizing α-tocopherol at HF/STO-3G with MTA at 4 Å took as many steps as in full, 32, and gave the
 same bond lengths within 0.0001 Å.
+
+The 54 frequencies of hexane at HF/STO-3G from two fragments with an R-goodness of at least 3 Å
+differ from those of the full calculation by 0.08 cm⁻¹ on average and 0.60 cm⁻¹ at most.
 
 Optimized geometries were compared with those of [geomeTRIC](https://github.com/leeping/geomeTRIC)
 1.1.1 for 36 molecules, ions and clusters at HF/6-31G(d). Energies agree within 2e-6 hartree and
@@ -178,13 +195,16 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
 ## Known limits
 
 - No effective core potentials, so nothing heavier than krypton.
-- No dispersion correction, MP2 or second derivatives yet.
-- No gradients with density fitting, or for g functions.
+- No dispersion correction or MP2 yet.
+- No gradients with density fitting, or for g functions, and so no frequencies.
+- Frequencies are harmonic, without infrared intensities or thermochemistry. They come from
+  differences of gradients, which takes long for large molecules, and a run that is stopped starts
+  again from the beginning.
 - An SCF finds a solution near its starting guess. For difficult open shells that need not be the
   lowest one.
 - An optimization finds a minimum near the start, not the lowest one. A symmetric start can end at
-  a point that is not a minimum, as flat urea does. Move the atoms a little if in doubt; checking
-  needs second derivatives, which come later.
+  a point that is not a minimum, as flat urea does. `metastudio frequencies` shows that; then
+  move the atoms a little and optimize again.
 - No constraints, transition states or periodic systems.
 - MTA has no error bound. The errors above are experience with a few molecules, so check a new kind of
   molecule with a higher R-goodness. The interaction of atoms that are in no fragment together is
@@ -196,7 +216,7 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
   With `--max-atoms`, an optimization ends with an error if a new geometry needs
   larger fragments.
 - In Python, Ctrl+C takes effect only when the calculation has ended, or the present step of an
-  optimization, or the present fragment.
+  optimization, the present fragment, or the present gradients of a frequency calculation.
 - The potential on a grid is computed point by point and is slow for large molecules.
 
 ## Development
@@ -208,7 +228,7 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
 | `meta-ints` | Integrals and their derivatives; `codegen` writes the kernels during the build |
 | `meta-scf` | SCF, functionals, gradients, properties, the engine |
 | `meta-opt` | Geometry optimization with any energy model |
-| `meta-mta` | The molecular tailoring approach: fragments, their signs and caps, energies and gradients |
+| `meta-mta` | The molecular tailoring approach: fragments, their signs and caps, energies, gradients, second derivatives and vibrations |
 | `meta-cli` | The `metastudio` command |
 | `meta-py` | The `metastudio` Python package |
 

@@ -926,6 +926,7 @@ name = "meta-mta"
 version = "0.1.0"
 dependencies = [
  "approx",
+ "faer",
  "meta-mol",
  "meta-opt",
  "meta-scf",
@@ -958,6 +959,7 @@ dependencies = [
  "meta-opt",
  "meta-scf",
  "pyo3",
+ "serde",
  "serde_json",
 ]
 
