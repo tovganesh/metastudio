@@ -366,6 +366,23 @@ The 2009 paper [3] sets the character: everything is programmable, common tasks 
 
 `wgpu` for 3D and `egui` for the interface, on Windows, macOS and Linux. The engine runs in a separate process, so a failed calculation cannot take down the window. This choice gets a short trial at the start of project 4, and the detailed screens get their own design with mock-ups.
 
+**Trial, 1 January 2027: the choice stands.** A throwaway window with `eframe` 0.38.1 and the `wgpu` 30.0.2 it uses, release build, on Windows 11 with the built-in Intel Iris Xe graphics. Copies of taxol, drawn without waiting for the screen, at 1400 × 860:
+
+| Atoms | One view, frames/s | Four views, frames/s | Four views, smoothed edges, frames/s |
+|---|---|---|---|
+| 113 | 948 | 805 | 805 |
+| 10,057 | 842 | 757 | 720 |
+| 50,059 | 908 | 528 | 327 |
+| 200,010 | 456 | 184 | 129 |
+
+- Atoms and bonds are flat rectangles that the graphics card shades as exact spheres and cylinders, so they stay round at any size.
+- Finding the atom under the pointer among 200,010 took 1.7 ms. A window at rest draws nothing.
+- `1, 2, dist`, entered as keyboard events, measured the distance in the 3D view.
+- The engine ran as a separate process on all threads and sent each optimization step. The slowest frame meanwhile took 17 ms. Killing the engine left the window working.
+- The program is 14 MB and showed its second frame after about 0.3 s, 0.8 s at the first start.
+- `egui` renames parts of its interface often, so its version stays fixed and is raised on purpose. `wgpu` has to be the version that `egui` uses, not the newest.
+- **Not tried:** macOS and Linux, which the automatic checks will build from the first pull request on; see-through surfaces; file dialogs; screen readers.
+
 ## 9. Project 5: learned fragmenter
 
 ### 9.1 How it works
