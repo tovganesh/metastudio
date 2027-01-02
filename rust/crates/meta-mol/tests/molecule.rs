@@ -386,3 +386,18 @@ mod files {
         ));
     }
 }
+
+/// The first fault in the order of the atoms is named, as a person reading the file finds it.
+#[test]
+fn the_first_fault_is_named() {
+    let helium = |x: f64| atom("He", [x, 0.0, 0.0]);
+    let fault = |xs: &[f64]| Molecule::new(xs.iter().map(|&x| helium(x)).collect(), 0, 1);
+    assert!(matches!(
+        fault(&[5.0, 0.0, 0.01, 5.0, f64::NAN]),
+        Err(MolError::CoincidentAtoms { i: 1, j: 2, .. })
+    ));
+    assert!(matches!(
+        fault(&[5.0, f64::NAN, 5.0]),
+        Err(MolError::NotFinite { atom: 1 })
+    ));
+}

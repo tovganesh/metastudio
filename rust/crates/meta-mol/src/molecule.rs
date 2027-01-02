@@ -1,3 +1,4 @@
+use crate::near::near_pairs;
 use crate::{Element, MolError};
 
 /// Atoms closer than this, in bohr, are taken to be an error in the input.
@@ -155,17 +156,19 @@ impl Molecule {
     }
 }
 
+/// The error names the first fault in the order of the atoms.
 fn check_positions(atoms: &[Atom]) -> Result<(), MolError> {
-    for (j, b) in atoms.iter().enumerate() {
-        if !b.position.iter().all(|x| x.is_finite()) {
-            return Err(MolError::NotFinite { atom: j });
+    let points: Vec<[f64; 3]> = atoms.iter().map(|a| a.position).collect();
+    let finite = |p: &[f64; 3]| p.iter().all(|x| x.is_finite());
+    let count = points.iter().take_while(|p| finite(p)).count();
+    for (i, j) in near_pairs(&points[..count], COINCIDENT) {
+        let distance = distance(points[i], points[j]);
+        if distance < COINCIDENT {
+            return Err(MolError::CoincidentAtoms { i, j, distance });
         }
-        for (i, a) in atoms[..j].iter().enumerate() {
-            let distance = distance(a.position, b.position);
-            if distance < COINCIDENT {
-                return Err(MolError::CoincidentAtoms { i, j, distance });
-            }
-        }
+    }
+    if count < points.len() {
+        return Err(MolError::NotFinite { atom: count });
     }
     Ok(())
 }

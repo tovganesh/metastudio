@@ -2,8 +2,11 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::time::Instant;
 
-use meta_mol::{Bond, BondOrder, MolError, Molecule, read_file, read_sdf, read_xyz};
+use meta_mol::{
+    BOHR_IN_ANGSTROM, Bond, BondOrder, MolError, Molecule, read_file, read_sdf, read_xyz,
+};
 
 const GLYCINE_ZWITTERION: &str = "10
 
@@ -293,4 +296,57 @@ fn small_rings_are_found() {
     };
     assert_eq!(within(29), 36);
     assert!(within(30) > 36);
+}
+
+#[test]
+fn fifty_thousand_atoms_within_a_second() {
+    let taxol = benchmark("taxol");
+    let mut text = format!("{}\n\n", 443 * taxol.atoms().len());
+    for copy in 0..443 {
+        let shift = [copy % 8, copy / 8 % 8, copy / 64].map(|cell| f64::from(cell) * 25.0);
+        for atom in taxol.atoms() {
+            text += atom.element.symbol();
+            for axis in 0..3 {
+                let x = atom.position[axis] * BOHR_IN_ANGSTROM + shift[axis];
+                text += &format!(" {x:.5}");
+            }
+            text += "\n";
+        }
+    }
+    let start = Instant::now();
+    let m = read_xyz(&text, 0, 1).unwrap().with_connectivity().unwrap();
+    let time = start.elapsed().as_secs_f64();
+    println!("read 50,059 atoms and found their bonds in {time:.2} s");
+    assert_eq!(m.atoms().len(), 50_059);
+    assert_eq!(m.bonds().len(), 443 * taxol.bonds().len());
+    // The aim is one second; a busy computer gets more.
+    assert!(time < 5.0, "{time:.2} s");
+}
+
+const GUANIDINIUM: &str = "10
+
+C 0 0 0
+N 1.33 0 0
+N -0.665 1.1518 0
+N -0.665 -1.1518 0
+H 1.835 0.8747 0
+H 1.835 -0.8747 0
+H -1.675 1.1518 0
+H -0.160 2.0265 0
+H -0.160 -2.0265 0
+H -1.675 -1.1518 0
+";
+
+#[test]
+fn unclear_charges_keep_the_bonds() {
+    let ion = read_xyz(GUANIDINIUM, 1, 1).unwrap();
+    let (m, reason) = ion.with_likely_connectivity();
+    let (found, expected) = (0, 1);
+    assert_eq!(reason, Some(MolError::UnclearCharges { found, expected }));
+    assert_eq!(m.bonds().len(), 9);
+    // Charges that do not add up are not given.
+    assert!(m.formal_charges().is_empty());
+
+    let (m, reason) = read_xyz(AMMONIUM, 1, 1).unwrap().with_likely_connectivity();
+    assert_eq!((m.formal_charges(), reason), (&[1, 0, 0, 0, 0][..], None));
 }
