@@ -111,30 +111,30 @@ Each starts when the one before is merged and the author says so.
   - `pub(crate) fn near_pairs(points: &[[f64; 3]], within: f64) -> Vec<(usize, usize)>`, sorted, `i < j`, distance `<= within`
   - `pub fn Molecule::with_likely_connectivity(self) -> (Self, Option<MolError>)`: bonds always, charges too if they add up, otherwise the reason
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `near_pairs_agree_with_comparing_all`: 400 points from a fixed seed in a box of 20 bohr, at 1, 3 and 30 bohr, also with negative coordinates; equal to the plain double loop.
   - `one_far_atom_costs_nothing`: two atoms 1e9 bohr apart return no pair and use no large memory (cells in a map, not in an array).
   - `fifty_thousand_atoms_within_a_second`: 443 copies of taxol, 25 Å apart, through `read_xyz` and `with_connectivity`; the bonds are 443 times those of one copy. The time is asserted at 5 s, so that a busy test computer does not fail it, and printed.
   - `unclear_charges_keep_the_bonds`: guanidinium as XYZ with charge 1 gives all 9 bonds and `Some(UnclearCharges { found: 0, expected: 1 })`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `cargo test --release -p meta-mol`
 Expected: `near_pairs` and `with_likely_connectivity` are not found.
 
-- [ ] **Step 3: Implement** with a map from cell to atoms, cell edge `within`. Use it in `check_positions` and `find_bonds`, whose search distance is the largest sum of radii in the molecule times 1.3. `check_positions` must report the same pair as today, the first in order. `with_connectivity` becomes a call of `with_likely_connectivity`.
+- [x] **Step 3: Implement** with a map from cell to atoms, cell edge `within`. Use it in `check_positions` and `find_bonds`, whose search distance is the largest sum of radii in the molecule times 1.3. `check_positions` must report the same pair as today, the first in order. `with_connectivity` becomes a call of `with_likely_connectivity`.
 
-- [ ] **Step 4: Run the tests of the crate and of `meta-mta`**
+- [x] **Step 4: Run the tests of the crate and of `meta-mta`**
 
 Run: `cargo test --release -p meta-mol -p meta-mta`
 Expected: PASS, with no expected value changed.
 
-- [ ] **Step 5: Measure**
+- [x] **Step 5: Measure**
 
 Run: `target/release/metastudio fragment big50059.xyz --goodness 4 --charge 2`, the file made as in the third test
 Expected: the same message about charges as before, within 1 s instead of 10.3 s. Record the time below.
 
-- [ ] **Step 6: Commit** `compare only neighbouring atoms when reading molecules`
+- [x] **Step 6: Commit** `compare only neighbouring atoms when reading molecules`
 
 ### Task 2: Drawing and picking without a window
 
@@ -176,24 +176,24 @@ pub fn picture(scene: &Scene, camera: &Camera, size: [u32; 2], background: Optio
 pub enum ViewError { NoGraphics(String), TooLarge { size: [u32; 2], most: u32 } }
 ```
 
-- [ ] **Step 1: Write the failing tests of the camera**, with taxol
+- [x] **Step 1: Write the failing tests of the camera**, with taxol
   - `projected_atoms_are_picked`: for every atom, `atom_at` its projected centre gives that atom or one in front of it, from 20 directions.
   - `hidden_atoms_are_not_picked`; `empty_space_gives_nothing`.
   - `zoom_keeps_the_point_under_the_mouse`, within 0.01 pixel.
   - `box_picks_centres_inside`, with the corners given in any order.
   - `one_atom_fits`: a single helium atom has a finite, non-zero `half_height`.
-- [ ] **Step 2: Run** `cargo test --release -p meta-view --test camera`. Expected: FAIL, nothing is defined.
-- [ ] **Step 3: Implement `scene.rs` and `camera.rs`.** Parallel projection, as in the trial. Radii: ball 0.36 Å, hydrogen 0.23 Å, stick 0.13 Å. A double bond is two sticks of 0.07 Å and a triple bond three, in the plane of the neighbours; an aromatic bond is one full and one dashed stick. Hydrogen light grey, carbon grey, nitrogen blue, oxygen red, sulfur yellow, others from a fixed table.
-- [ ] **Step 4: Run** the same. Expected: PASS.
-- [ ] **Step 5: Write the failing tests of pictures**
+- [x] **Step 2: Run** `cargo test --release -p meta-view --test camera`. Expected: FAIL, nothing is defined.
+- [x] **Step 3: Implement `scene.rs` and `camera.rs`.** Parallel projection, as in the trial. Radii: ball 0.36 Å, hydrogen 0.23 Å, stick 0.13 Å. A double bond is two sticks of 0.07 Å and a triple bond three, in the plane of the neighbours; an aromatic bond is one full and one dashed stick. Hydrogen light grey, carbon grey, nitrogen blue, oxygen red, sulfur yellow, others from a fixed table.
+- [x] **Step 4: Run** the same. Expected: PASS.
+- [x] **Step 5: Write the failing tests of pictures**
   - `taxol_looks_as_stored`, `bond_orders_look_as_stored` (benzene, ethene, ethyne), `picked_atoms_are_outlined`, `white_background`, `no_background` (empty pixels are see-through): 320 × 240, compared with the stored picture; fails if more than 1% of the pixels differ by more than 24 of 255 in any channel. A failing test writes the new picture to `target/pictures/`.
   - `front_atom_hides_the_one_behind`, in both orders of the list.
   - `too_large_is_an_error`: 100,000 pixels wide gives `TooLarge`.
   - Without graphics a test prints `skipped: no graphics`. If the variable `METASTUDIO_NEEDS_GRAPHICS` is set, it fails instead.
-- [ ] **Step 6: Run** `cargo test --release -p meta-view`. Expected: the new tests FAIL.
-- [ ] **Step 7: Implement `draw.rs` and `scene.wgsl`** after the trial: spheres and cylinders worked out per pixel on flat pieces, depth written by the shader, drawn at twice the size and reduced. The background colour is a parameter, because distant atoms fade into it; without one they do not fade. An outline marks picked atoms, so that colour alone never says it.
-- [ ] **Step 8: Look at each picture**, then store it. Run the tests again. Expected: PASS.
-- [ ] **Step 9: Commit** `draw molecules and pick atoms`
+- [x] **Step 6: Run** `cargo test --release -p meta-view`. Expected: the new tests FAIL.
+- [x] **Step 7: Implement `draw.rs` and `scene.wgsl`** after the trial: spheres and cylinders worked out per pixel on flat pieces, depth written by the shader, drawn at twice the size and reduced. The background colour is a parameter, because distant atoms fade into it; without one they do not fade. An outline marks picked atoms, so that colour alone never says it.
+- [x] **Step 8: Look at each picture**, then store it. Run the tests again. Expected: PASS.
+- [x] **Step 9: Commit** `draw molecules and pick atoms`
 
 ### Task 3: The workspace folder
 
@@ -226,7 +226,7 @@ pub fn write_whole(path: &Path, content: &[u8]) -> std::io::Result<()>;    // te
 
 `workspace.json` starts with `"format": 1`. Folder names are the molecule's name in small letters, with every character that Windows forbids replaced by `-`, and `-2`, `-3` added if taken. The lock is an operating system lock on `.lock`, by `File::try_lock`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `opens_again_as_it_was`: taxol and β-carotene added, one renamed, charge and camera set; equal after reopening. The copied files are equal byte for byte to the originals.
   - `same_name_twice`: two different `water.xyz` become `water` and `water-2`; both keep their atoms.
   - `names_of_all_kinds`: `β-Carotin (1).sdf`, `水.xyz`, `con.xyz`, `a:b` typed as a name, and a name of 300 letters.
@@ -236,10 +236,10 @@ pub fn write_whole(path: &Path, content: &[u8]) -> std::io::Result<()>;    // te
   - `failed_write_keeps_the_old_file`: with a folder in place of the temporary file, `change` is an error, `workspace.json` is unchanged, and the next `change` after removing the obstacle saves both changes.
   - `folder_gone`: with the workspace renamed on disk, `change` is an error that names the folder, and creates nothing.
   - `remove_moves_to_trash_folder`: the molecule's folder goes to `.removed/` inside the workspace, so that undo can bring it back in Task 11.
-- [ ] **Step 2: Run** `cargo test --release -p meta-app`. Expected: FAIL, nothing is defined.
-- [ ] **Step 3: Implement.** Windows reserves names such as `con`, so these get `-` at the end. `.removed/` is emptied when the workspace is opened for writing, and the removal says so beforehand.
-- [ ] **Step 4: Run** the same. Expected: PASS.
-- [ ] **Step 5: Commit** `keep molecules in a workspace folder`
+- [x] **Step 2: Run** `cargo test --release -p meta-app`. Expected: FAIL, nothing is defined.
+- [x] **Step 3: Implement.** Windows reserves names such as `con`, so these get `-` at the end. `.removed/` is emptied when the workspace is opened for writing, and the removal says so beforehand.
+- [x] **Step 4: Run** the same. Expected: PASS.
+- [x] **Step 5: Commit** `keep molecules in a workspace folder`
 
 ### Task 4: The session and its commands
 
@@ -274,7 +274,7 @@ impl Session {
 
 Files are read on another thread, which gets a number. `update` drops answers whose number is no longer the latest.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `opening_selects_and_fits`; `state_is_kept_per_molecule`: picked, hidden and camera return when another molecule was selected in between.
   - `late_answer_is_dropped`: select a 50,059-atom molecule, then water at once. After all work is done, water is shown.
   - `radical_opens`: XYZ of NO₂ opens with multiplicity 2 and a note that says so.
@@ -282,10 +282,10 @@ Files are read on another thread, which gets a number. `update` drops answers wh
   - `impossible_charge_changes_nothing`: `SetCharge { charge: 0, multiplicity: 2 }` for water is the engine's error about multiplicity, and the old values stay.
   - `hidden_atoms_cannot_be_picked`, also not by `Invert`.
   - `commands_without_a_molecule_are_errors`, for each command that needs one; `atom_that_does_not_exist_is_an_error`.
-- [ ] **Step 2: Run** `cargo test --release -p meta-app`. Expected: the new tests FAIL.
-- [ ] **Step 3: Implement.** A molecule without a given multiplicity gets the lowest one that fits its electrons.
-- [ ] **Step 4: Run** the same. Expected: PASS.
-- [ ] **Step 5: Commit** `hold what is selected and picked, and change it by commands`
+- [x] **Step 2: Run** `cargo test --release -p meta-app`. Expected: the new tests FAIL.
+- [x] **Step 3: Implement.** A molecule without a given multiplicity gets the lowest one that fits its electrons.
+- [x] **Step 4: Run** the same. Expected: PASS.
+- [x] **Step 5: Commit** `hold what is selected and picked, and change it by commands`
 
 ### Task 5: The window
 
@@ -299,18 +299,18 @@ Files are read on another thread, which gets a number. `update` drops answers wh
 
 Parts as in section 3.1 of the design: tabs at the top, workspace tree left, molecule in the middle, details right, messages below the tabs. Only tabs that work are shown, so this pull request has none of the seven yet, just the view. **(my call)**
 
-- [ ] **Step 1: Write the failing tests** with `egui_kittest`, finding controls by their accessible names
+- [x] **Step 1: Write the failing tests** with `egui_kittest`, finding controls by their accessible names
   - `opens_a_file_and_lists_it`; `click_picks_an_atom`, whose name appears as `C12` in the details; `shift_click_adds`; `shift_drag_picks_a_box`; `right_drag_moves`; `wheel_zooms`.
   - `everything_by_keyboard`: open, select, rename and remove without a mouse. Arrow keys turn, `+` and `-` zoom, Escape clears the picked atoms.
   - `error_stays_until_dismissed`: a damaged SDF file shows the line number; still there after 100 frames; gone after a click on its button.
   - `removal_asks_first`.
   - `read_only_says_so`, and offers no changes.
   - `no_graphics_is_a_message`: the function that turns a start error into text names the error and the driver, and the program ends with code 1 instead of a panic.
-- [ ] **Step 2: Run** `cargo test --release -p meta-app --test window`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Dark at first, white in the settings. The window draws a new frame only if something changed. Settings and recent workspaces go to the folder that the system has for settings. Without a workspace, the first screen offers to make or open one. Files can be dropped on the window.
-- [ ] **Step 4: Run** the same. Expected: PASS.
-- [ ] **Step 5: Use it.** Start `target/release/metastudio-desktop` with a new workspace, open all benchmark molecules, and compare a picture of the window with the mock-ups. Try β-Carotin and 水 as file names, the white theme, and the Windows screen reader on tree and messages. Write down here what does not work.
-- [ ] **Step 6: Commit** `show the workspace in a window`
+- [x] **Step 2: Run** `cargo test --release -p meta-app --test window`. Expected: FAIL.
+- [x] **Step 3: Implement.** Dark at first, white in the settings. The window draws a new frame only if something changed. Settings and recent workspaces go to the folder that the system has for settings. Without a workspace, the first screen offers to make or open one. Files can be dropped on the window.
+- [x] **Step 4: Run** the same. Expected: PASS.
+- [x] **Step 5: Use it.** Start `target/release/metastudio-desktop` with a new workspace, open all benchmark molecules, and compare a picture of the window with the mock-ups. Try β-Carotin and 水 as file names, the white theme, and the Windows screen reader on tree and messages. Write down here what does not work.
+- [x] **Step 6: Commit** `show the workspace in a window`
 
 ### Task 6: Three systems, speed, and PR 1
 
@@ -318,11 +318,11 @@ Parts as in section 3.1 of the design: tabs at the top, workspace tree left, mol
 - Modify: `.github/workflows/rust.yml`, `rust/README.md`, `metastudio/docs/superpowers/specs/2027-01-01-desktop-application-design.md` (findings)
 - Create: `rust/crates/meta-app/examples/speed.rs`
 
-- [ ] **Step 1: Write `speed.rs`.** It opens the window with 443 copies of taxol (50,059 atoms) in one view, turns them for 10 s and prints frames per second, the slowest frame, and the time from the start of the program to the first picture.
-- [ ] **Step 2: Run** `cargo run --release -p meta-app --example speed`. Expected: at least 60 frames/s and a first picture within 2 s with one molecule. The four views are measured in Task 12. Record the numbers below.
-- [ ] **Step 3: Extend the workflow.** On Ubuntu, install `mesa-vulkan-drivers` and set `METASTUDIO_NEEDS_GRAPHICS=1`. Keep the limit of 30 minutes; if the run gets near it, build the desktop crates in a job of their own.
-- [ ] **Step 4: Describe the window in the README**: how to build and start it, what it does so far, and what it does not.
-- [ ] **Step 5: Run everything**
+- [x] **Step 1: Write `speed.rs`.** It opens the window with 443 copies of taxol (50,059 atoms) in one view, turns them for 10 s and prints frames per second, the slowest frame, and the time from the start of the program to the first picture.
+- [x] **Step 2: Run** `cargo run --release -p meta-app --example speed`. Expected: at least 60 frames/s and a first picture within 2 s with one molecule. The four views are measured in Task 12. Record the numbers below.
+- [x] **Step 3: Extend the workflow.** On Ubuntu, install `mesa-vulkan-drivers` and set `METASTUDIO_NEEDS_GRAPHICS=1`. Keep the limit of 30 minutes; if the run gets near it, build the desktop crates in a job of their own.
+- [x] **Step 4: Describe the window in the README**: how to build and start it, what it does so far, and what it does not.
+- [x] **Step 5: Run everything**
 
 Run: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --release --locked`
 Expected: PASS. Record by how much the suite grew.
@@ -560,13 +560,36 @@ Each row names what other pull requests rely on. Section numbers refer to the de
 
 ## Results
 
-To be filled in while building.
+Measured on a laptop with an Intel i9-13900H and its built-in graphics, Windows 11, in a window of 1280 by 800. Drawing was measured three times, the rest once.
 
 | Measurement | Required | Found |
 |---|---|---|
-| Reading 50,059 atoms, bonds from distances | 1 s | 10.3 s before |
-| Frames/s, 50,059 atoms, one view | 60 | |
+| Reading 50,059 atoms, bonds from distances | 1 s | 0.10 s; the whole `fragment` command 0.72 s, 10.3 s before |
+| Frames/s, 50,059 atoms, one view | 60 | 138 to 160, the slowest frame 10.8 ms; the card finishes each frame before the next begins |
 | Frames/s, 50,059 atoms, four views | 60 | |
-| First picture | 2 s | |
+| First picture, 113 atoms | 2 s | 0.9 s at the first start, 0.2 to 0.6 s after that |
 | `metastudio fragment 1prb.pdb --goodness 4` | none | |
-| Growth of the everyday suite per pull request | 5 s | |
+| Growth of the everyday suite per pull request | 5 s | Pull request 1: 5.2 s, with the start of `cargo` |
+
+### Changes to the plan in pull request 1
+
+| Planned | Built | Why |
+|---|---|---|
+| Pairs of near atoms ordered by the first atom | By the second, then the first | The bonds keep the order that they had |
+| `Renderer::new` takes a format | It always draws in `Rgba8Unorm` | Window and saved pictures are the same |
+| Pictures may differ in 1% of their pixels | 0.5%, and outlines and sticks are counted | 1% would have missed an outline that is not drawn |
+| `Window::new(session, graphics)` | `Window::new(settings, graphics, choose)`, where graphics may be missing | Tests need no graphics card and no dialog of the system |
+| Opening a file is one step | It is read on another thread, and errors come through `take_errors` | The window never waits |
+| | Molecule folders that the list does not have are taken back in | A lost list loses no molecule |
+| | `Molecule::formula`, and the formula in the list | The mock-ups show it |
+
+### What was found while using it
+
+- Opened with all eight benchmark molecules in XYZ and SDF files, `β-Carotin.sdf` and `水.xyz`. Names are drawn in both scripts.
+- Windows is told the name, kind and state of every control, as a screen reader would ask for them. **Nobody has listened to it with a screen reader yet.**
+- At rest the window takes about 1% of one processor core, and 335 MB of memory with ten molecules.
+- A second window on the same workspace only reads, and says so.
+- Atoms cannot be picked one by one with the keyboard until the Find line of pull request 3.
+- The system's file dialog does not stay in front of the window.
+- The window has no icon of its own yet.
+- It has not been opened on macOS or Linux.

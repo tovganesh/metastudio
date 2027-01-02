@@ -1,6 +1,6 @@
 //! What is known of the selected molecule, and what can be done with it.
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Key, RichText};
 use meta_mol::{BOHR_IN_ANGSTROM, Molecule};
 use meta_view::Camera;
 
@@ -74,10 +74,13 @@ impl Details {
             let label = ui.label("Name");
             let field = ui.text_edit_singleline(&mut self.name);
             if field.labelled_by(label.id).lost_focus() && self.name != entry.name {
+                // Shows the old name again after Escape, and if the new one is refused.
+                self.of = None;
+                if ui.input(|input| input.key_pressed(Key::Escape)) {
+                    return;
+                }
                 let name = std::mem::take(&mut self.name);
                 actions.push(Action::Run(Command::Rename(entry.id, name)));
-                // Shows the old name again if the new one is refused.
-                self.of = None;
             }
         });
     }

@@ -401,6 +401,22 @@ fn everything_by_keyboard() {
     assert_eq!(test.names(), ["water"]);
 }
 
+/// Leaving the field renames, except with Escape.
+#[test]
+fn escape_keeps_the_old_name() {
+    let mut test = window_with(&[benchmark("taxol.sdf")]);
+    test.window.get_by_label("Name").focus();
+    test.window.run_steps(2);
+    test.window.event(Event::Text("x".into()));
+    test.window.run_steps(2);
+    test.press(Key::Escape);
+    assert_eq!(test.names(), ["taxol"]);
+    assert_eq!(
+        test.window.get_by_label("Name").value().as_deref(),
+        Some("taxol")
+    );
+}
+
 #[test]
 fn removal_asks_first() {
     let mut test = window_with(&[benchmark("taxol.sdf")]);
@@ -527,19 +543,28 @@ fn a_resting_window_does_nothing() {
     assert!(delay > Duration::from_secs(60), "{delay:?}");
 }
 
+/// The graphics card, or nothing if there is none.
+fn graphics() -> Option<eframe::egui_wgpu::RenderState> {
+    let camera = meta_view::Camera::fitting(&Default::default(), 1.0);
+    if let Err(error) = meta_view::picture(&Default::default(), &camera, [8, 8], None) {
+        let needed = std::env::var_os("METASTUDIO_NEEDS_GRAPHICS").is_some();
+        assert!(!needed, "{error}");
+        println!("skipped: no graphics");
+        return None;
+    }
+    Some(egui_kittest::wgpu::create_render_state(
+        egui_kittest::wgpu::default_wgpu_setup(),
+        eframe::egui_wgpu::RendererOptions::PREDICTABLE,
+    ))
+}
+
 /// The whole window with its molecule, as the graphics card draws it. The pictures are in
 /// `target/pictures/`.
 #[test]
 fn the_molecule_is_in_the_window() {
-    let camera = meta_view::Camera::fitting(&Default::default(), 1.0);
-    if let Err(error) = meta_view::picture(&Default::default(), &camera, [8, 8], None) {
-        assert!(
-            std::env::var_os("METASTUDIO_NEEDS_GRAPHICS").is_none(),
-            "{error}"
-        );
-        println!("skipped: no graphics");
+    let Some(graphics) = graphics() else {
         return;
-    }
+    };
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("carotenoids");
     let mut workspace = Workspace::create(&path).unwrap();
@@ -556,10 +581,6 @@ fn the_molecule_is_in_the_window() {
         .unwrap();
     drop(workspace);
 
-    let graphics = egui_kittest::wgpu::create_render_state(
-        egui_kittest::wgpu::default_wgpu_setup(),
-        eframe::egui_wgpu::RendererOptions::PREDICTABLE,
-    );
     let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(graphics.clone());
     let choose = |_: Choice| channel().1;
     let settings = Settings::read(&folder.path().join("settings.json"));
@@ -597,4 +618,30 @@ fn the_molecule_is_in_the_window() {
         assert!(r > 110 && r > g + 50 && r > b + 50, "{r} {g} {b}");
         test.click("White background");
     }
+}
+
+/// Screens with more pixels than the largest picture must not stop the program.
+#[test]
+fn a_very_large_window_still_draws() {
+    let Some(graphics) = graphics() else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("work");
+    Workspace::create(&path)
+        .unwrap()
+        .add(&benchmark("taxol.sdf"))
+        .unwrap();
+    let settings = Settings::read(&folder.path().join("settings.json"));
+    let mut window = Window::new(settings, Some(graphics), Box::new(|_| channel().1));
+    window.open_workspace(&path);
+    let mut test = Test {
+        folder,
+        window: Harness::builder()
+            .with_size([7680.0, 1000.0])
+            .build_ui_state(|ui, window: &mut Window| window.show(ui), window),
+        answer: Rc::default(),
+    };
+    test.settle();
+    assert!(test.view().width() > 7000.0);
 }
