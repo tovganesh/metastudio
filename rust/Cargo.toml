@@ -32,6 +32,7 @@ wgpu = "=30.0.2"
 approx = "0.7"
 criterion = { version = "0.8", default-features = false }
 proptest = "1.12"
+tempfile = "3.27"
 
 [workspace.lints.clippy]
 # Loops over x, y, z that index several arrays read better than the suggested iterators.

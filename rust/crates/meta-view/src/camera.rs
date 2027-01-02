@@ -26,6 +26,14 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// Whether the numbers can come from this program, and not from a damaged file.
+    pub fn is_usable(&self) -> bool {
+        self.turn.is_finite()
+            && (self.turn.length() - 1.0).abs() < 1e-3
+            && self.centre.is_finite()
+            && HALF_HEIGHTS.contains(&self.half_height)
+    }
+
     /// Shows the whole scene, however it is turned. `aspect` is the width over the height.
     pub fn fitting(scene: &Scene, aspect: f32) -> Self {
         let (centre, reach) = scene.extent();
