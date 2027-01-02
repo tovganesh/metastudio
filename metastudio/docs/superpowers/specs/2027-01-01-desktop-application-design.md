@@ -1,6 +1,6 @@
 # Desktop application: design
 
-Status: written 2027-01-01, waiting for the author's approval
+Status: written 2027-01-01, approved 2027-01-02. [Implementation plan](../plans/2027-01-02-desktop-application.md)
 
 Changed 2027-01-02, as decided by the author: molecules can be built and edited (section 3.2), scripts can control the window (section 3.9), and PDB files come second in the order of work.
 
