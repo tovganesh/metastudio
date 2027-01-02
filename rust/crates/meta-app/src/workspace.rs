@@ -170,14 +170,18 @@ impl Workspace {
     /// Copies a molecule file into the workspace, if it can be read.
     pub fn add(&mut self, file: &Path) -> Result<MoleculeId, AppError> {
         self.check_writable()?;
-        read_molecule(file, None, None).map_err(|error| AppError::Molecule {
-            file: file_name(file),
-            error,
-        })?;
-        let content = fs::read(file).map_err(AppError::disk("read", file))?;
-        let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-        let kind = file.extension().unwrap_or_default().to_string_lossy();
-        let inside = format!("molecule.{}", kind.to_lowercase());
+        self.take(Incoming::read(file)?)
+    }
+
+    /// Writes a file that has been read into the workspace.
+    pub(crate) fn take(&mut self, file: Incoming) -> Result<MoleculeId, AppError> {
+        self.check_writable()?;
+        let Incoming {
+            stem,
+            kind,
+            content,
+        } = file;
+        let inside = format!("molecule.{kind}");
 
         let (folder, path) = self.new_folder(&stem)?;
         let id = MoleculeId(self.list.next);
@@ -485,6 +489,32 @@ pub fn write_whole(path: &Path, content: &[u8]) -> std::io::Result<()> {
     file.sync_all()?;
     drop(file);
     fs::rename(&temporary, path)
+}
+
+/// A file that holds a molecule and is to be added to the workspace.
+pub(crate) struct Incoming {
+    /// Its name without the end.
+    stem: String,
+    /// The end of its name.
+    kind: String,
+    content: Vec<u8>,
+}
+
+impl Incoming {
+    pub fn read(file: &Path) -> Result<Self, AppError> {
+        read_molecule(file, None, None).map_err(|error| AppError::Molecule {
+            file: file_name(file),
+            error,
+        })?;
+        let text = |part: Option<&std::ffi::OsStr>| {
+            part.unwrap_or_default().to_string_lossy().into_owned()
+        };
+        Ok(Self {
+            stem: text(file.file_stem()),
+            kind: text(file.extension()).to_lowercase(),
+            content: fs::read(file).map_err(AppError::disk("read", file))?,
+        })
+    }
 }
 
 /// One molecule of the list and where its file is.

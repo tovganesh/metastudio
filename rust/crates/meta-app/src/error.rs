@@ -30,6 +30,16 @@ pub enum AppError {
     Molecule { file: String, error: MolError },
     #[error("this molecule is no longer in the workspace")]
     NoSuchMolecule,
+    #[error("there is no molecule to do this with; open or select one")]
+    NothingOpen,
+    #[error("there is no atom {}; this molecule has {count} atoms, counted from 1", atom + 1)]
+    NoSuchAtom { atom: usize, count: usize },
+    #[error("no atom is picked; click one first")]
+    NothingPicked,
+    #[error("a molecule needs a name; type at least one letter")]
+    EmptyName,
+    #[error("this view cannot be shown, because its numbers are not usable")]
+    BadView,
 }
 
 impl AppError {

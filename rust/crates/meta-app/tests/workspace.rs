@@ -333,10 +333,10 @@ fn folder_gone() {
     let (folder, mut workspace) = start();
     let id = workspace.add(&benchmark("taxol.sdf")).unwrap();
     let (old, new) = (folder.path().join("work"), folder.path().join("moved"));
-    if fs::rename(&old, &new).is_err() {
+    match fs::rename(&old, &new) {
         // Windows does not let a folder be moved while the window has its lock open.
-        assert!(cfg!(windows));
-        return;
+        Err(_) if cfg!(windows) => return,
+        result => result.unwrap(),
     }
     let error = workspace.change(id, |e| e.name = "x".into()).unwrap_err();
     assert!(error.to_string().contains("work"), "{error}");
