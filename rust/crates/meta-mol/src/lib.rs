@@ -8,6 +8,7 @@ mod error;
 mod io;
 mod model;
 mod molecule;
+mod near;
 
 pub use element::Element;
 pub use error::MolError;

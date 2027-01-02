@@ -1,6 +1,7 @@
 //! Bonds and charges of atoms from the distances between them, and small rings.
 
 use crate::molecule::distance;
+use crate::near::near_pairs;
 use crate::{Atom, Bond, BondOrder, MolError, Molecule};
 
 /// Atoms are bonded if closer than this times the sum of their covalent radii.
@@ -19,7 +20,16 @@ impl Molecule {
     ///
     /// All multiple bonds found this way are given as [`BondOrder::Double`], also triple and
     /// aromatic ones. It is an error if the charges do not add up to that of the molecule.
-    pub fn with_connectivity(mut self) -> Result<Self, MolError> {
+    pub fn with_connectivity(self) -> Result<Self, MolError> {
+        match self.with_likely_connectivity() {
+            (molecule, None) => Ok(molecule),
+            (_, Some(reason)) => Err(reason),
+        }
+    }
+
+    /// Like [`with_connectivity`](Self::with_connectivity), but keeps the bonds if the charges do
+    /// not add up to that of the molecule. Then the atoms get none, and the reason comes along.
+    pub fn with_likely_connectivity(mut self) -> (Self, Option<MolError>) {
         if self.bonds().is_empty() {
             let bonds = find_bonds(self.atoms());
             self = self.with_bonds(bonds);
@@ -30,10 +40,11 @@ impl Molecule {
         }
         let found = self.formal_charges().iter().sum();
         let expected = self.charge();
-        if found != expected {
-            return Err(MolError::UnclearCharges { found, expected });
+        if found == expected {
+            return (self, None);
         }
-        Ok(self)
+        let reason = MolError::UnclearCharges { found, expected };
+        (self.with_formal_charges(Vec::new()), Some(reason))
     }
 
     /// Whether the bond belongs to a ring of at most `largest` atoms.
@@ -74,18 +85,19 @@ fn find_bonds(atoms: &[Atom]) -> Vec<Bond> {
     let mut pairs = Vec::new();
     let mut between_hydrogens = Vec::new();
     let mut neighbours = vec![0; atoms.len()];
-    for j in 0..atoms.len() {
-        for i in 0..j {
-            if ratio(i, j) >= BONDED {
-                continue;
-            }
-            if is_hydrogen(i) && is_hydrogen(j) {
-                between_hydrogens.push((i, j));
-            } else {
-                pairs.push((i, j));
-                neighbours[i] += 1;
-                neighbours[j] += 1;
-            }
+    let points: Vec<[f64; 3]> = atoms.iter().map(|a| a.position).collect();
+    let radii = atoms.iter().map(|a| a.element.covalent_radius());
+    let furthest = 2.0 * BONDED * radii.fold(0.0, f64::max);
+    for (i, j) in near_pairs(&points, furthest) {
+        if ratio(i, j) >= BONDED {
+            continue;
+        }
+        if is_hydrogen(i) && is_hydrogen(j) {
+            between_hydrogens.push((i, j));
+        } else {
+            pairs.push((i, j));
+            neighbours[i] += 1;
+            neighbours[j] += 1;
         }
     }
     between_hydrogens.retain(|&(i, j)| neighbours[i] == 0 && neighbours[j] == 0);

@@ -386,3 +386,37 @@ mod files {
         ));
     }
 }
+
+/// The first fault in the order of the atoms is named, as a person reading the file finds it.
+#[test]
+fn the_first_fault_is_named() {
+    let helium = |x: f64| atom("He", [x, 0.0, 0.0]);
+    let fault = |xs: &[f64]| Molecule::new(xs.iter().map(|&x| helium(x)).collect(), 0, 1);
+    assert!(matches!(
+        fault(&[5.0, 0.0, 0.01, 5.0, f64::NAN]),
+        Err(MolError::CoincidentAtoms { i: 1, j: 2, .. })
+    ));
+    assert!(matches!(
+        fault(&[5.0, f64::NAN, 5.0]),
+        Err(MolError::NotFinite { atom: 1 })
+    ));
+}
+
+/// Carbon, hydrogen, then the others by letter; without carbon all by letter.
+#[test]
+fn formulas_are_in_the_usual_order() {
+    let atoms = |symbols: &[&str]| {
+        let place = |(k, s): (usize, &&str)| atom(s, [3.0 * k as f64, 0.0, 0.0]);
+        symbols.iter().enumerate().map(place).collect::<Vec<Atom>>()
+    };
+    for (symbols, expected) in [
+        (&["O", "H", "C", "H", "H", "H"][..], "CH4O"),
+        (&["H", "O", "H"], "H2O"),
+        (&["Cl", "Na"], "ClNa"),
+        (&["N", "C", "Br", "C"], "C2BrN"),
+    ] {
+        let atoms = atoms(symbols);
+        let m = Molecule::new(atoms.clone(), 0, 1).or_else(|_| Molecule::new(atoms, 0, 2));
+        assert_eq!(m.unwrap().formula(), expected);
+    }
+}

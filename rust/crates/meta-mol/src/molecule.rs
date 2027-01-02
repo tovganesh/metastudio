@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use crate::near::near_pairs;
 use crate::{Element, MolError};
 
 /// Atoms closer than this, in bohr, are taken to be an error in the input.
@@ -106,6 +109,35 @@ impl Molecule {
         &self.formal_charges
     }
 
+    /// The elements with their numbers, carbon and hydrogen first, as in C47H51NO14.
+    pub fn formula(&self) -> String {
+        let mut counts = BTreeMap::new();
+        for atom in &self.atoms {
+            *counts.entry(atom.element.symbol()).or_insert(0) += 1;
+        }
+        let first = if counts.contains_key("C") {
+            vec!["C", "H"]
+        } else {
+            Vec::new()
+        };
+        let mut formula = String::new();
+        let mut add = |symbol: &str, count: usize| {
+            formula += symbol;
+            if count > 1 {
+                formula += &count.to_string();
+            }
+        };
+        for symbol in first {
+            if let Some(count) = counts.remove(symbol) {
+                add(symbol, count);
+            }
+        }
+        for (symbol, count) in counts {
+            add(symbol, count);
+        }
+        formula
+    }
+
     pub fn nuclear_repulsion(&self) -> f64 {
         let mut energy = 0.0;
         for (i, a) in self.atoms.iter().enumerate() {
@@ -155,17 +187,19 @@ impl Molecule {
     }
 }
 
+/// The error names the first fault in the order of the atoms.
 fn check_positions(atoms: &[Atom]) -> Result<(), MolError> {
-    for (j, b) in atoms.iter().enumerate() {
-        if !b.position.iter().all(|x| x.is_finite()) {
-            return Err(MolError::NotFinite { atom: j });
+    let points: Vec<[f64; 3]> = atoms.iter().map(|a| a.position).collect();
+    let finite = |p: &[f64; 3]| p.iter().all(|x| x.is_finite());
+    let count = points.iter().take_while(|p| finite(p)).count();
+    for (i, j) in near_pairs(&points[..count], COINCIDENT) {
+        let distance = distance(points[i], points[j]);
+        if distance < COINCIDENT {
+            return Err(MolError::CoincidentAtoms { i, j, distance });
         }
-        for (i, a) in atoms[..j].iter().enumerate() {
-            let distance = distance(a.position, b.position);
-            if distance < COINCIDENT {
-                return Err(MolError::CoincidentAtoms { i, j, distance });
-            }
-        }
+    }
+    if count < points.len() {
+        return Err(MolError::NotFinite { atom: count });
     }
     Ok(())
 }

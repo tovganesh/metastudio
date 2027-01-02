@@ -3,8 +3,10 @@
 The current version of MeTA Studio, written from the ground up. So far it is a quantum chemistry
 engine: Hartree-Fock and density functional energies, gradients, optimized geometries and
 vibrational frequencies, from the command line, from Python, and as Rust libraries. The molecular
-tailoring approach (MTA) computes the same for large molecules from overlapping fragments.
-It and the desktop application are described in the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md).
+tailoring approach (MTA) computes the same for large molecules from overlapping fragments. All of it
+is described in the [design](../metastudio/docs/superpowers/specs/2026-12-25-metastudio-rust-design.md). The
+[desktop application](../metastudio/docs/superpowers/specs/2027-01-01-desktop-application-design.md)
+has been started: it shows molecules, but does not calculate yet.
 
 ## Use
 
@@ -102,6 +104,35 @@ Failures raise `metastudio.CalculationError`. Set `RAYON_NUM_THREADS` to limit t
 
 From Rust, `meta_scf::QmEngine` does the same, and `meta_scf` also has the parts it is made of,
 orbitals and densities on a grid, and cube files.
+
+### Desktop application
+
+```
+cargo build --release -p meta-app
+target/release/metastudio-desktop
+```
+
+It keeps molecules in a workspace, which is a folder of ordinary files. `New workspace…` makes one in
+an empty folder. Then open XYZ, SDF or MOL files, or drop them on the window. The files are copied, so
+the originals are never changed. `metastudio-desktop workspace file.sdf` does the same from a command
+line, for a workspace that exists.
+
+| | Mouse | Keyboard, when the view has the focus |
+|---|---|---|
+| Turn | drag | arrow keys |
+| Move | drag with the right button | |
+| Zoom | wheel | `+` and `-` |
+| Pick an atom | click; Shift adds or takes away | |
+| Pick all in a box | drag with Shift | |
+| Pick nothing | click beside the molecule | Escape |
+
+Picked atoms can be zoomed to or hidden, and their coordinates are listed. Names, charges and
+multiplicities can be changed. A removed molecule stays in the folder `.removed` until the workspace is
+opened again. If a workspace is already open in another window, it can only be read.
+
+It does not read PDB files, build, fragment or calculate yet. Atoms can be picked only with the mouse.
+It needs a graphics driver with Vulkan, Direct3D 12, Metal or OpenGL. So far it has been used only
+on Windows.
 
 ## What it can do
 
@@ -229,6 +260,8 @@ Optimizing the same molecule at HF/STO-3G took 32 steps and 16 minutes with 8 th
 | `meta-scf` | SCF, functionals, gradients, properties, the engine |
 | `meta-opt` | Geometry optimization with any energy model |
 | `meta-mta` | The molecular tailoring approach: fragments, their signs and caps, energies, gradients, second derivatives and vibrations |
+| `meta-view` | Drawing molecules, and finding the atom at a point |
+| `meta-app` | The desktop application `metastudio-desktop` |
 | `meta-cli` | The `metastudio` command |
 | `meta-py` | The `metastudio` Python package |
 
@@ -237,6 +270,7 @@ cargo test --workspace --release                                            # ab
 cargo test --workspace --release -- --ignored                               # slow tests, about a quarter of an hour
 cargo test --release -p meta-scf --test acceptance -- --ignored             # the design's requirements
 cargo test --release -p meta-mta --test acceptance -- --ignored             # those of MTA
+cargo run --release -p meta-app --example speed                               # how fast the window draws, 15 s
 python tools/mta-benchmark.py trend                                         # MTA in full, hours
 python -m pytest crates/meta-py/tests                                       # after installing the package
 ```

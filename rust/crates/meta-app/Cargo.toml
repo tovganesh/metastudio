@@ -1,0 +1,30 @@
+[package]
+name = "meta-app"
+description = "The desktop application of MeTA Studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "metastudio-desktop"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+meta-mol.workspace = true
+meta-view.workspace = true
+pollster.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+egui_kittest = { workspace = true, features = ["wgpu"] }
+image.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

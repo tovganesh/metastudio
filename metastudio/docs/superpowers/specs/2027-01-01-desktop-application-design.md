@@ -377,6 +377,10 @@ Build comes after Calculations, because a drawn molecule is of little use until 
 | The commands for scripts must stay stable once people use them | They are marked as preliminary until the first release |
 | The scope grows | Twelve pull requests, each useful alone. New wishes go after them |
 
+## 12. Findings while building
+
+- **Pull request 1:** the window turns 50,059 atoms at 138 to 160 frames/s in one view on the author's laptop, when the graphics card has to finish each frame, and shows its first picture within 1 s. Names in Greek and Chinese are drawn, and Windows is told the name of every control. A person with a screen reader, macOS and Linux are still to be tried. The numbers are in the [plan](../plans/2027-01-02-desktop-application.md#results).
+
 ## References
 
 1. V. Ganesh, *J. Comput. Chem.* **30**, 661 (2009). https://doi.org/10.1002/jcc.21088
