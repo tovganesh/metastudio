@@ -19,12 +19,15 @@ meta-scf = { path = "crates/meta-scf" }
 meta-view = { path = "crates/meta-view" }
 bytemuck = { version = "1.25", features = ["derive"] }
 clap = { version = "4.6", features = ["derive"] }
+eframe = "=0.38.1"
+egui_kittest = "=0.38.1"
 faer = "0.24"
 glam = { version = "0.34", features = ["bytemuck", "serde"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 pollster = "1"
 pyo3 = { version = "0.30", features = ["abi3-py310"] }
 rayon = "1.12"
+rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::near::near_pairs;
 use crate::{Element, MolError};
 
@@ -105,6 +107,35 @@ impl Molecule {
     /// The charge assigned to each atom, from the same sources as the bonds; empty if unknown.
     pub fn formal_charges(&self) -> &[i32] {
         &self.formal_charges
+    }
+
+    /// The elements with their numbers, carbon and hydrogen first, as in C47H51NO14.
+    pub fn formula(&self) -> String {
+        let mut counts = BTreeMap::new();
+        for atom in &self.atoms {
+            *counts.entry(atom.element.symbol()).or_insert(0) += 1;
+        }
+        let first = if counts.contains_key("C") {
+            vec!["C", "H"]
+        } else {
+            Vec::new()
+        };
+        let mut formula = String::new();
+        let mut add = |symbol: &str, count: usize| {
+            formula += symbol;
+            if count > 1 {
+                formula += &count.to_string();
+            }
+        };
+        for symbol in first {
+            if let Some(count) = counts.remove(symbol) {
+                add(symbol, count);
+            }
+        }
+        for (symbol, count) in counts {
+            add(symbol, count);
+        }
+        formula
     }
 
     pub fn nuclear_repulsion(&self) -> f64 {

@@ -305,6 +305,7 @@ impl Session {
     }
 
     fn show(&mut self, id: MoleculeId, molecule: Molecule, notes: Vec<String>) {
+        self.workspace.note_formula(id, &molecule);
         let Ok(entry) = self.workspace.entry(id) else {
             return;
         };

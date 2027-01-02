@@ -29,11 +29,20 @@ const KINDS: [&str; 3] = ["sdf", "mol", "xyz"];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MoleculeId(u32);
 
+impl MoleculeId {
+    pub fn number(self) -> u32 {
+        self.0
+    }
+}
+
 /// A molecule of the workspace, without its atoms.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub id: MoleculeId,
     pub name: String,
+    /// Such as C47H51NO14; empty if the file has not been read yet.
+    #[serde(default)]
+    pub formula: String,
     /// Within the workspace.
     pub folder: String,
     /// Within `folder`.
@@ -178,6 +187,7 @@ impl Workspace {
         self.check_writable()?;
         let Incoming {
             stem,
+            formula,
             kind,
             content,
         } = file;
@@ -188,6 +198,7 @@ impl Workspace {
         let entry = Entry {
             id,
             name: self.free_name(&stem),
+            formula,
             folder,
             file: inside.clone(),
             charge: None,
@@ -251,6 +262,17 @@ impl Workspace {
         self.reader(id)?.read()
     }
 
+    /// Notes the formula of a molecule whose folder was found without an entry.
+    ///
+    /// It is written with the next change, as it can be found again.
+    pub(crate) fn note_formula(&mut self, id: MoleculeId, molecule: &Molecule) {
+        if let Ok(index) = self.index(id)
+            && self.list.molecules[index].formula.is_empty()
+        {
+            self.list.molecules[index].formula = molecule.formula();
+        }
+    }
+
     /// What another thread needs to read a molecule.
     pub(crate) fn reader(&self, id: MoleculeId) -> Result<Reader, AppError> {
         let entry = self.entry(id)?.clone();
@@ -307,6 +329,7 @@ impl Workspace {
             self.list.molecules.push(Entry {
                 id: MoleculeId(self.list.next),
                 name: self.free_name(&folder),
+                formula: String::new(),
                 folder: folder.clone(),
                 file,
                 charge: None,
@@ -496,13 +519,14 @@ pub(crate) struct Incoming {
     /// Its name without the end.
     stem: String,
     /// The end of its name.
+    formula: String,
     kind: String,
     content: Vec<u8>,
 }
 
 impl Incoming {
     pub fn read(file: &Path) -> Result<Self, AppError> {
-        read_molecule(file, None, None).map_err(|error| AppError::Molecule {
+        let molecule = read_molecule(file, None, None).map_err(|error| AppError::Molecule {
             file: file_name(file),
             error,
         })?;
@@ -511,6 +535,7 @@ impl Incoming {
         };
         Ok(Self {
             stem: text(file.file_stem()),
+            formula: molecule.formula(),
             kind: text(file.extension()).to_lowercase(),
             content: fs::read(file).map_err(AppError::disk("read", file))?,
         })

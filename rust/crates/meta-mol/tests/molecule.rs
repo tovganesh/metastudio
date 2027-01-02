@@ -401,3 +401,22 @@ fn the_first_fault_is_named() {
         Err(MolError::NotFinite { atom: 1 })
     ));
 }
+
+/// Carbon, hydrogen, then the others by letter; without carbon all by letter.
+#[test]
+fn formulas_are_in_the_usual_order() {
+    let atoms = |symbols: &[&str]| {
+        let place = |(k, s): (usize, &&str)| atom(s, [3.0 * k as f64, 0.0, 0.0]);
+        symbols.iter().enumerate().map(place).collect::<Vec<Atom>>()
+    };
+    for (symbols, expected) in [
+        (&["O", "H", "C", "H", "H", "H"][..], "CH4O"),
+        (&["H", "O", "H"], "H2O"),
+        (&["Cl", "Na"], "ClNa"),
+        (&["N", "C", "Br", "C"], "C2BrN"),
+    ] {
+        let atoms = atoms(symbols);
+        let m = Molecule::new(atoms.clone(), 0, 1).or_else(|_| Molecule::new(atoms, 0, 2));
+        assert_eq!(m.unwrap().formula(), expected);
+    }
+}

@@ -419,3 +419,18 @@ fn a_bad_file_does_not_stop_what_is_being_read() {
     assert_eq!(session.take_errors().len(), 1);
     assert_eq!(session.current().unwrap().id, large);
 }
+
+#[test]
+fn the_list_knows_the_formulas() {
+    let (folder, mut session) = start();
+    open(&mut session, taxol());
+    let formula = |s: &Session| s.workspace().entries()[0].formula.clone();
+    assert_eq!(formula(&session), "C47H51NO14");
+    drop(session);
+    // Also for a molecule whose entry was lost.
+    fs::remove_file(folder.path().join("work/workspace.json")).unwrap();
+    let (workspace, _) = Workspace::open(&folder.path().join("work")).unwrap();
+    let mut session = Session::new(workspace);
+    finish(&mut session);
+    assert_eq!(formula(&session), "C47H51NO14");
+}

@@ -2,6 +2,7 @@
 
 mod error;
 mod session;
+pub mod window;
 mod workspace;
 
 pub use error::AppError;
